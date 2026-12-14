@@ -7,9 +7,9 @@ LeviBuild+ is an original Bedrock implementation inspired by the fast shape-buil
 ## Target
 
 - **Platform:** Android ARM64 only.
-- **Loader:** LeviLauncher / LeviPack.
-- **Minecraft:** 1.26.70 target, subject to confirming the exact runtime and loader API used for the build.
-- **Device testing:** Must include real-device testing on Android. A desktop unit test is not proof that the LeviPack loads in-game.
+- **Loader:** LeviLauncher / Preloader Android native-mod API.
+- **Minecraft:** 1.26.70 is the requested target. Final compatibility must still be verified on the exact game/launcher instance.
+- **Package:** `.levipack`.
 
 There is no Windows or LeviLamina target in this repository.
 
@@ -24,13 +24,13 @@ There is no Windows or LeviLamina target in this repository.
 - Undo/redo for changes made by LeviBuild+.
 - Configurable per-action block limits.
 
-## Repository status
+## Project status
 
-**Implemented:** a platform-independent C++20 shape-coordinate generator, a small unit-test suite, CMake build files, and Android integration notes.
+**In the repository:** a C++20 shape-coordinate generator and tests; an Android Preloader lifecycle entry point; a LeviLauncher Mod Menu settings module; default config files; and an Android ARM64 GitHub Actions package workflow.
 
-**Not implemented yet:** the LeviLauncher lifecycle entry point, in-game touch UI, Minecraft world preview renderer, block-placement adapter, inventory integration, undo/redo integration, or a compiled `.levipack`. The current repository is a development foundation, not an installable mod.
+**Still under development:** in-game point selection, world preview rendering, actual Bedrock block placement, inventory transactions, undo/redo integration, and real-device validation. The current native module is a loading/configuration shell plus geometry core, not yet a working automatic builder. Do not treat an artifact as a finished feature release until those parts are implemented and tested.
 
-## Build and test the core
+## Build and test the geometry core
 
 Requires CMake 3.20+ and a C++20 compiler.
 
@@ -40,12 +40,19 @@ cmake --build build --config Release
 ctest --test-dir build --output-on-failure
 ```
 
+## Android ARM64 package
+
+The `Android ARM64 LeviPack` workflow builds the native library with the Android NDK, packages it with `manifest.json` and the default config, then uploads a `.levipack` workflow artifact. It can be started from the GitHub Actions tab with **Run workflow**.
+
+The package target is `arm64-v8a`. A successful CI build confirms compilation and packaging, not that in-game building hooks are complete or that every 1.26.70 instance is compatible.
+
 ## Layout
 
-- `core/` — platform-independent geometry and tests.
-- `platform/android/` — Android ARM64 / LeviLauncher integration plan.
+- `core/` — platform-independent block-coordinate geometry and tests.
+- `platform/android/` — Android lifecycle entry point and integration notes.
+- `config/` — default settings packaged with the mod.
 - `docs/` — feature scope, architecture and safety rules.
-- `.github/workflows/` — automated core build and tests.
+- `.github/workflows/` — automated tests and Android package build.
 
 ## Multiplayer and safety
 
