@@ -10,14 +10,20 @@ Safety properties:
 - empty result if any safety limit is hit;
 - deterministic coordinate ordering.
 
-## Integration layers still required
+## Current Android lifecycle shell
+
+`platform/android/src/LeviBuildMod.cpp` uses the official Preloader Android lifecycle registration and Mod Menu APIs. It registers a settings module and persists the chosen shape, hollow mode, preview preference and block cap. The configuration is not yet connected to game targeting or world mutation.
+
+## Planned integration layers
 
 ```text
-Android touch menu
+Android Mod Menu + touch controls
        |
-LeviLauncher input / lifecycle adapter
+Preloader lifecycle / input adapter
        |
-Selection + shape request + modifiers
+Two-point world selection
+       |
+Shape request + modifiers
        |
 C++ geometry core
        |
@@ -30,13 +36,9 @@ Bedrock world adapter
 Inventory transaction + undo journal
 ```
 
-## LeviLauncher integration
+## Required game integration
 
-The Android adapter must use the exact lifecycle, UI and world APIs exported by the target LeviLauncher/LeviPack loader version. Do not copy guessed function signatures from another release. Before adding hooks, record and verify:
-- exact Minecraft 1.26.70 Android build and ABI;
-- exact LeviLauncher version and loader API;
-- supported ARM64 native toolchain and packaging layout;
-- available APIs for input, world reads/writes, rendering and inventory.
+Before adding world hooks, verify the exact Android Minecraft 1.26.70 build and the supported APIs in the matching Preloader SDK. Do not copy guessed function signatures or offsets from another release. Record which runtime APIs support input, world reads/writes, rendering and inventory.
 
 ## Placement transaction
 
@@ -53,4 +55,4 @@ If validation or placement fails, do not report success. Restore partial changes
 
 ## Packaging boundary
 
-The shared core is not itself a LeviPack. A working release also needs the correct Android LeviLauncher entry point, metadata, native library integration, UI hooks and package structure. Only produce an installable ARM64 `.levipack` after that integration is implemented and tested on a device.
+The GitHub Actions workflow builds an ARM64 native library and packages it with the Preloader manifest and config files as a `.levipack`. Compilation and packaging do not prove that the unfinished shape tools work in-game. The package must be imported and tested on a real Android device before any functional release claim.
