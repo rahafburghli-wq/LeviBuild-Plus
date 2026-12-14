@@ -1,0 +1,8 @@
+{
+  "type": "preload-native",
+  "name": "LeviBuild+",
+  "author": "rahafburghli-wq",
+  "version": "0.1.0",
+  "entry": "liblevibuild_plus.so",
+  "minecraft_versions": []
+}
