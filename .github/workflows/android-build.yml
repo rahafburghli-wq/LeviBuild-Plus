@@ -26,16 +26,21 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
+      # GitHub-hosted Ubuntu runners already include Android command-line tools.
+      # Do not use setup-android here: its legacy "tools" package is retired.
       - name: Install Android NDK and CMake
         run: |
-          sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35"
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null
+          yes | "$SDKMANAGER" --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35"
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Fetch LeviLauncher Android Preloader SDK
+      - name: Fetch pinned LeviLauncher Android Preloader SDK
         run: |
           git clone --depth 1 https://github.com/LiteLDev/preloader-android.git third_party/preloader-android
+          git -C third_party/preloader-android checkout --detach cc08b40a31471d3e2dedb267f5f17b28da2b0604
 
       - name: Configure Android ARM64 build
         run: |
