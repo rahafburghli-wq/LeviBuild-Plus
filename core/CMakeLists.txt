@@ -1,0 +1,20 @@
+cmake_minimum_required(VERSION 3.20)
+project(LeviBuildCore VERSION 0.1.0 LANGUAGES CXX)
+
+add_library(levibuild_core src/ShapeGenerator.cpp)
+target_include_directories(levibuild_core PUBLIC include)
+target_compile_features(levibuild_core PUBLIC cxx_std_20)
+
+if(MSVC)
+    target_compile_options(levibuild_core PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(levibuild_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+option(LEVIBUILD_BUILD_TESTS "Build LeviBuild+ core tests" ON)
+if(LEVIBUILD_BUILD_TESTS)
+    enable_testing()
+    add_executable(levibuild_core_tests tests/ShapeGeneratorTests.cpp)
+    target_link_libraries(levibuild_core_tests PRIVATE levibuild_core)
+    add_test(NAME levibuild_core_tests COMMAND levibuild_core_tests)
+endif()
