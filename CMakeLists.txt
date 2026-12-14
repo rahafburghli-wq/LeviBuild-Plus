@@ -52,5 +52,8 @@ target_link_libraries(levibuild_plus PRIVATE
     magic_enum::magic_enum
     fmt::fmt)
 
-target_compile_options(levibuild_plus PRIVATE
-    $<$<COMPILE_LANG_AND_ID:CXX,Clang,GNU>:-Wall -Wextra -Wpedantic -fvisibility=hidden -fvisibility-inlines-hidden>)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
+    target_compile_options(levibuild_plus PRIVATE
+        -Wall -Wextra -Wpedantic
+        -fvisibility=hidden -fvisibility-inlines-hidden)
+endif()
