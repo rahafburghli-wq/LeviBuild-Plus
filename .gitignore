@@ -1,0 +1,15 @@
+/build/
+/core/build/
+/bin/
+/obj/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.lib
+*.exp
+*.dll
+*.so
+*.mcmod
+*.levipack
+*.zip
