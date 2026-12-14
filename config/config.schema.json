@@ -1,0 +1,41 @@
+{
+  "title": "LeviBuild+",
+  "description": "Android building-tool preferences.",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "default": 1,
+      "readOnly": true,
+      "title": "Version",
+      "description": "Config schema version."
+    },
+    "selectedTool": {
+      "type": "string",
+      "enum": ["Line", "Wall", "Floor", "Cube", "Circle", "Cylinder", "Sphere"],
+      "default": "Wall",
+      "title": "Building Tool",
+      "description": "Shape tool selected in LeviBuild+."
+    },
+    "hollow": {
+      "type": "boolean",
+      "default": false,
+      "title": "Hollow",
+      "description": "Use an outline instead of a filled shape."
+    },
+    "previewEnabled": {
+      "type": "boolean",
+      "default": true,
+      "title": "Preview",
+      "description": "Preview a build before confirming placement."
+    },
+    "maxBlocks": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50000,
+      "default": 4096,
+      "title": "Maximum Blocks",
+      "description": "Safety limit for one build operation."
+    }
+  }
+}
