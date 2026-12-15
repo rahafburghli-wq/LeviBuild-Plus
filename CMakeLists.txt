@@ -55,6 +55,7 @@ target_link_libraries(levibuild_plus PRIVATE
     Boost::pfr
     magic_enum::magic_enum
     fmt::fmt
+    ${CMAKE_DL_LIBS}
     "${LEVIBUILD_ANDROID_LOG_LIB}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
