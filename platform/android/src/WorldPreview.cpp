@@ -29,9 +29,10 @@
 namespace levibuild::android::preview {
 namespace {
 
-// Runtime signatures and renderer offsets are based on the Android BedrockTools
-// v1.5.17 public SDK (MIT licensed). Resolve them dynamically; do not use fixed
-// addresses. If a signature cannot be resolved, preview hooks are not installed.
+// The generic tick/world layout references come from the public BedrockTools
+// Android SDK (MIT). The 1.26.70.3 renderer and build ABI signatures were cross-
+// checked against BE-Matica's public Android ARM64 compatibility data (see notices).
+// Resolve signatures dynamically; never use fixed process addresses.
 constexpr std::string_view kNormalTickSignature =
     "? ? ? FC ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 54 D0 3B D5 F3 03 00 AA ? ? ? F9 ? ? ? F8 ? ? ? 39";
 // Android ARM64 signatures checked against the public BE-Matica 1.26.70.3 SDK.
@@ -68,7 +69,7 @@ constexpr std::string_view kBlockChangeContextSignature =
 
 constexpr std::string_view kMinecraftLibrary = "libminecraftpe.so";
 
-// Android Bedrock renderer/world offsets referenced from BedrockTools v1.5.17.
+// Android world offsets cross-checked against BedrockTools and BE-Matica 1.26.70.3.
 constexpr std::size_t kActorLevelOffset = 0x1F0;
 constexpr std::size_t kLevelHitResultWrapperOffset = 0x1C8;
 constexpr std::size_t kHitResultTypeOffset = 24;
@@ -78,7 +79,6 @@ constexpr std::size_t kLevelRendererPlayerOffset = 0x440;
 constexpr std::size_t kCameraPositionOffset = 0x628;
 constexpr std::size_t kSelectionBoxMaterialOffset = 0x1090;
 constexpr std::size_t kScreenContextColorHolderOffset = 0x30;
-constexpr std::size_t kShaderColorDirtyOffset = 0x10;
 constexpr std::size_t kScreenContextTessellatorOffset = 0xB0;
 constexpr std::size_t kRenderMeshDataSize = 0x58;
 constexpr std::size_t kActorDimensionOffset = 0x1E0;
@@ -574,15 +574,22 @@ public:
             mHolder = nullptr;
             return;
         }
+
+        // ScreenContext + 0x30 is only a tint colour on some builds. Do not
+        // mutate it unless all four values are a plausible [0, 1] colour.
+        for (const float channel : mSaved) {
+            if (!std::isfinite(channel) || channel < 0.0f || channel > 1.0f) {
+                mHolder = nullptr;
+                return;
+            }
+        }
+
         const std::array<float, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
         std::memcpy(mHolder, white.data(), sizeof(white));
-        mHolder[kShaderColorDirtyOffset] = std::byte{1};
     }
 
     ~ScopedWhiteShaderColor() {
-        if (!mHolder) return;
-        std::memcpy(mHolder, mSaved.data(), sizeof(mSaved));
-        mHolder[kShaderColorDirtyOffset] = std::byte{1};
+        if (mHolder) std::memcpy(mHolder, mSaved.data(), sizeof(mSaved));
     }
 
     [[nodiscard]] bool valid() const noexcept { return mHolder != nullptr; }
@@ -591,7 +598,7 @@ public:
     ScopedWhiteShaderColor& operator=(const ScopedWhiteShaderColor&) = delete;
 
 private:
-    std::byte* mHolder = nullptr;
+    float* mHolder = nullptr;
     std::array<float, 4> mSaved{};
 };
 
