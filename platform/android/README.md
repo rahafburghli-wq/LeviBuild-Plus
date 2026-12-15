@@ -8,8 +8,9 @@
 - LeviLauncher Mod Menu settings for selected shape, hollow mode, preview preference and per-build block limit.
 - Persistent typed configuration under the mod's config directory.
 - Shared C++20 geometry engine linked into the Android native library.
+- Runtime-resolved world-render preview hook with A, B and Clear touch buttons.
 
-The menu options and geometry core are real code, but world targeting, preview rendering and block placement are not integrated yet. Selecting a shape does not currently build it in Minecraft.
+The menu options, geometry core and initial wireframe preview path are implemented. In a world, aim at a block and press A, aim at a second block and press B; use Clear to remove the preview. This has not yet been verified on a real device or confirmed against every 1.26.70 build. It does not place blocks.
 
 ## Build from GitHub Actions
 
