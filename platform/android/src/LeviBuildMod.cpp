@@ -144,6 +144,15 @@ constexpr std::string_view kBuilderMenuSchema = R"json({
       "action_value": "true"
     },
     {
+      "id": "build-shape",
+      "key": "buildShape",
+      "category": "builder",
+      "type": "button",
+      "title": "Build Shape",
+      "description": "Place the preview with the block in your main hand. Requires Creative mode in a local world; directional blocks use their default orientation.",
+      "action_value": "true"
+    },
+    {
       "id": "preview-section",
       "category": "preview",
       "type": "section",
@@ -176,15 +185,15 @@ constexpr std::string_view kBuilderMenuSchema = R"json({
       "id": "preview-note",
       "category": "preview",
       "type": "info",
-      "title": "Development status",
-      "description": "This build draws a preview only. Automatic block placement, inventory handling and undo/redo are not implemented yet."
+      "title": "Build requirements",
+      "description": "Build Shape places the selected shape with the block in your main hand. It is restricted to Creative mode in a local single-player/host world, runs in small batches, and cannot be undone. Remote servers, survival inventory handling and directional block-state rotation are not supported yet."
     },
     {
       "id": "how-to",
       "category": "guide",
       "type": "info",
-      "title": "Build in three steps",
-      "description": "1. Pick a shape in Builder. 2. Aim at a block and press Mark point A, then aim at another block and press Mark point B. 3. Inspect the green outline. Use Clear preview to start again."
+      "title": "Build in four steps",
+      "description": "1. Enter a local Creative world and hold the block you want to place. 2. Pick a shape. 3. Aim at blocks and press Mark point A, then Mark point B. 4. Check the green preview, then press Build Shape. Use Clear preview to start again."
     },
     {
       "id": "touch-tip",
@@ -500,8 +509,11 @@ private:
         }
 
         if (!levibuild::android::preview::available()) {
+            levibuild::android::preview::initialize();
+        }
+        if (!levibuild::android::preview::available()) {
             self.getSelf().getLogger().warn(
-                "LeviBuild+: preview is unavailable on this runtime; no point was marked.");
+                "LeviBuild+: world hooks are still unavailable; enter a world and try again.");
             return;
         }
 
@@ -544,6 +556,13 @@ private:
         }
         if (key == "clearPreview") {
             onBuilderButtonEvent(kClearButtonId, pl::modmenu::ButtonEvent::Click, 1.0f);
+            return;
+        }
+        if (key == "buildShape") {
+            if (!levibuild::android::preview::requestBuild()) {
+                getSelf().getLogger().warn(
+                    "LeviBuild+: Build Shape could not be queued. Check the in-game log for the reason.");
+            }
             return;
         }
 
