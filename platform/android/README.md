@@ -5,12 +5,14 @@
 ## Current implementation
 
 - Native lifecycle registration using the Preloader C++ API.
-- LeviLauncher Mod Menu settings for selected shape, hollow mode, preview preference and per-build block limit.
+- A custom touch-interactive radial shape wheel and dark/green Builder panel, with seven selectable shape sectors, Filled/Hollow buttons, anchor status, dismiss behavior and an advanced-settings shortcut.
+- LeviLauncher Mod Menu V2 categories for Builder, Preview & Safety, and Quick Guide.
+- Styled floating Build, A, B and Clear touch shortcuts.
 - Persistent typed configuration under the mod's config directory.
 - Shared C++20 geometry engine linked into the Android native library.
 - Runtime-resolved world-render preview hook with A, B and Clear touch buttons.
 
-The menu options, geometry core and initial wireframe preview path are implemented. In a world, aim at a block and press A, aim at a second block and press B; use Clear to remove the preview. This has not yet been verified on a real device or confirmed against every 1.26.70 build. It does not place blocks.
+The radial wheel uses Preloader touch callbacks and custom HUD draw commands. Open it with the floating Build shortcut, tap a wedge to choose a shape, switch Filled/Hollow in the right panel, then aim at a block and press A followed by B. The panel can also open the advanced Mod Menu settings. Tap the close icon or outside the panel to dismiss it. Use Clear to remove the preview. This UI and the world preview have not yet been verified on a real device or confirmed against every 1.26.70 build. It does not place blocks.
 
 ## Build from GitHub Actions
 
@@ -21,7 +23,8 @@ Open the repository's **Actions** tab, select **Android ARM64 LeviPack**, then c
 - [ ] Verify Minecraft 1.26.70 on the intended Android instance.
 - [ ] Verify the installed LeviLauncher version and the matching Preloader API.
 - [ ] Confirm the package imports and the native module appears in the Mod Menu.
-- [ ] Add touch-based point selection and an in-game preview renderer.
+- [x] Add a touch-driven radial shape selector and in-game Builder panel.
+- [x] Add touch-based anchor shortcuts and a preview renderer (device testing still required).
 - [ ] Connect the shape core to validated Bedrock world placement.
 - [ ] Implement Survival inventory accounting and undo/redo.
 - [ ] Test world entry/exit, UI focus, repeated use and cleanup on a real ARM64 Android device.
