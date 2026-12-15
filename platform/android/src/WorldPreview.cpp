@@ -175,7 +175,8 @@ BlockSourceSetBlockFn gBlockSourceSetBlock = nullptr;
 BlockChangeContextFn gBlockChangeContext = nullptr;
 
 std::atomic_bool gEnabled{false};
-std::atomic_bool gAvailable{false};
+std::atomic_bool gAvailable{false}; // block targeting / Mark A/B
+std::atomic_bool gRenderAvailable{false}; // optional wireframe renderer
 std::atomic_bool gBuildAvailable{false};
 
 struct BuildJob {
@@ -700,8 +701,37 @@ bool installRuntimeHooks() {
     std::lock_guard lock(gInstallMutex);
     if (!gEnabled.load(std::memory_order_acquire)) return false;
 
+    // Target sampling and world rendering are independent capabilities.
+    // Previously all six signatures were required before the tick hook was
+    // installed. A harmless renderer signature change therefore disabled
+    // Mark A/B and, indirectly, Build Shape as well.
     if (!gAvailable.load(std::memory_order_acquire)) {
         const auto normalTick = resolve(kNormalTickSignature);
+        if (normalTick) {
+            gTickHook.emplace(reinterpret_cast<void*>(normalTick),
+                              reinterpret_cast<void*>(&tickDetour),
+                              reinterpret_cast<void**>(&gTickOriginal));
+            if (gTickHook->installed()) {
+                gAvailable.store(true, std::memory_order_release);
+                if (auto* mod = ll::mod::NativeMod::current()) {
+                    mod->getLogger().info(
+                        "LeviBuild+: block-target tick hook installed.");
+                }
+            } else {
+                gTickHook.reset();
+                gTickOriginal = nullptr;
+                if (auto* mod = ll::mod::NativeMod::current()) {
+                    mod->getLogger().warn(
+                        "LeviBuild+: could not install the block-target tick hook.");
+                }
+            }
+        } else if (auto* mod = ll::mod::NativeMod::current()) {
+            mod->getLogger().warn(
+                "LeviBuild+: the block-target tick signature was not found; Mark A/B and Build Shape are unavailable on this game binary.");
+        }
+    }
+
+    if (!gRenderAvailable.load(std::memory_order_acquire)) {
         auto renderLevel = resolve(kRenderLevelSignature);
         if (!renderLevel) {
             const auto renderTail = resolve(kRenderLevelTailSignature);
@@ -714,42 +744,39 @@ bool installRuntimeHooks() {
         const auto tessellatorVertex = resolve(kTessellatorVertexSignature);
         const auto renderMesh = resolve(kRenderMeshSignature);
 
-        if (!normalTick || !renderLevel || !tessellatorBegin ||
-            !tessellatorColor || !tessellatorVertex || !renderMesh) {
-            if (auto* mod = ll::mod::NativeMod::current()) {
-                mod->getLogger().warn(
-                    "LeviBuild+: 1.26.70 Android preview signatures are not all available yet; "
-                    "the mod will retry when Minecraft loads.");
-            }
-        } else {
+        if (renderLevel && tessellatorBegin && tessellatorColor &&
+            tessellatorVertex && renderMesh) {
             gTessellatorBegin = reinterpret_cast<TessellatorBeginFn>(tessellatorBegin);
             gTessellatorColor = reinterpret_cast<TessellatorColorFn>(tessellatorColor);
             gTessellatorVertex = reinterpret_cast<TessellatorVertexFn>(tessellatorVertex);
             gRenderMesh = reinterpret_cast<RenderMeshFn>(renderMesh);
 
-            gTickHook.emplace(reinterpret_cast<void*>(normalTick),
-                              reinterpret_cast<void*>(&tickDetour),
-                              reinterpret_cast<void**>(&gTickOriginal));
-            if (!gTickHook->installed()) {
-                gTickHook.reset();
-                gTickOriginal = nullptr;
+            gRenderLevelHook.emplace(reinterpret_cast<void*>(renderLevel),
+                                     reinterpret_cast<void*>(&renderLevelDetour),
+                                     reinterpret_cast<void**>(&gRenderLevelOriginal));
+            if (gRenderLevelHook->installed()) {
+                gRenderAvailable.store(true, std::memory_order_release);
+                if (auto* mod = ll::mod::NativeMod::current()) {
+                    mod->getLogger().info(
+                        "LeviBuild+: Bedrock 1.26.70 Android wireframe renderer installed.");
+                }
             } else {
-                gRenderLevelHook.emplace(reinterpret_cast<void*>(renderLevel),
-                                         reinterpret_cast<void*>(&renderLevelDetour),
-                                         reinterpret_cast<void**>(&gRenderLevelOriginal));
-                if (!gRenderLevelHook->installed()) {
-                    gRenderLevelHook.reset();
-                    gTickHook.reset();
-                    gTickOriginal = nullptr;
-                    gRenderLevelOriginal = nullptr;
-                } else {
-                    gAvailable.store(true, std::memory_order_release);
-                    if (auto* mod = ll::mod::NativeMod::current()) {
-                        mod->getLogger().info(
-                            "LeviBuild+: Bedrock 1.26.70 Android preview hooks installed.");
-                    }
+                gRenderLevelHook.reset();
+                gRenderLevelOriginal = nullptr;
+                gTessellatorBegin = nullptr;
+                gTessellatorColor = nullptr;
+                gTessellatorVertex = nullptr;
+                gRenderMesh = nullptr;
+                if (auto* mod = ll::mod::NativeMod::current()) {
+                    mod->getLogger().warn(
+                        "LeviBuild+: wireframe renderer hook could not be installed; target selection and Build Shape remain independent.");
                 }
             }
+        } else if (auto* mod = ll::mod::NativeMod::current()) {
+            mod->getLogger().warn(
+                "LeviBuild+: wireframe renderer signatures missing (render={} begin={} color={} vertex={} mesh={}); target selection and Build Shape will still be initialized when their own hooks are available.",
+                renderLevel != 0, tessellatorBegin != 0, tessellatorColor != 0,
+                tessellatorVertex != 0, renderMesh != 0);
         }
     }
 
@@ -868,6 +895,7 @@ void shutdown() {
         gBlockSourceSetBlock = nullptr;
         gBlockChangeContext = nullptr;
         gBuildAvailable.store(false, std::memory_order_release);
+        gRenderAvailable.store(false, std::memory_order_release);
         gAvailable.store(false, std::memory_order_release);
     }
 
