@@ -28,7 +28,8 @@ The shared geometry engine returns block positions only. It never accesses Minec
 
 ## Placement rules
 
-- Preview is non-destructive and cancelable.
+- The first Android preview milestone is a non-destructive wireframe: press A while aiming at a block, press B while aiming at the second block, and press Clear to remove it. The preview is generated from the selected shape and does not change the world.
+- A full shaded block hologram and a separate placement confirmation flow remain future work.
 - Display total block count and material requirements before confirmation.
 - Creative and Survival use separate policies.
 - Survival mode must reserve and consume real matching inventory stacks; it must never create free blocks.
