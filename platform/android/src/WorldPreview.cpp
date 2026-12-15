@@ -430,7 +430,8 @@ bool rebuildPreviewLocked() {
     if (!shape.ok()) {
         // Keep both selected blocks highlighted even when the requested shape
         // is rejected by the safety limit.
-        return makeSegments(anchors, gPreviewSegments) && false;
+        makeSegments(anchors, gPreviewSegments);
+        return false;
     }
     return makeSegments(shape.blocks, gPreviewSegments);
 }
@@ -892,9 +893,7 @@ void setSettings(core::ShapeMode mode, bool hollow,
     gMaxBlocks = std::clamp<std::size_t>(maxBlocks, 1, kMaxPreviewBlocks);
     gPreviewEnabled = enabled;
     if (gHasFirstPoint || gHasSecondPoint) {
-        if (!rebuildPreviewLocked() && gPreviewSegments.empty()) {
-            // Preserve the saved anchors; they remain available for correction.
-        }
+        rebuildPreviewLocked();
     }
 }
 
