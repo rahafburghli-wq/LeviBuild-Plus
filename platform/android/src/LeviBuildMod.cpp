@@ -461,6 +461,9 @@ private:
 
     static void onModuleToggle(std::string_view moduleId, bool enabled) {
         if (moduleId == kModuleId) {
+            if (!enabled) {
+                levibuild::android::ui::close();
+            }
             instance().getSelf().getLogger().info(
                 "LeviBuild+ settings module {}", enabled ? "enabled" : "disabled");
         }
