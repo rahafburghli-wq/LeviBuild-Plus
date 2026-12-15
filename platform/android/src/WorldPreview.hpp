@@ -16,6 +16,8 @@ bool markFirstPoint();
 bool markSecondPoint();
 void clearSelection();
 
+bool requestBuild();
+[[nodiscard]] bool buildAvailable();
 [[nodiscard]] bool available();
 
 } // namespace levibuild::android::preview
