@@ -404,7 +404,19 @@ bool makeSegments(const std::vector<core::BlockPos>& blocks,
 
 bool rebuildPreviewLocked() {
     gPreviewSegments.clear();
-    if (!gHasFirstPoint || !gHasSecondPoint || !gPreviewEnabled) return true;
+    if (!gPreviewEnabled) return true;
+
+    // Always outline the saved anchors. This gives immediate visible feedback
+    // after Mark A, instead of leaving the user wondering whether the tap worked.
+    std::vector<core::BlockPos> anchors;
+    anchors.reserve(2);
+    if (gHasFirstPoint) anchors.push_back(gFirstPoint);
+    if (gHasSecondPoint) anchors.push_back(gSecondPoint);
+
+    if (anchors.size() == 1) {
+        return makeSegments(anchors, gPreviewSegments);
+    }
+    if (anchors.empty()) return true;
 
     const auto maxBlocks = std::clamp<std::size_t>(gMaxBlocks, 1, kMaxPreviewBlocks);
     const core::ShapeRequest request{
@@ -415,7 +427,11 @@ bool rebuildPreviewLocked() {
         .max_blocks = maxBlocks
     };
     const auto shape = core::generate_shape(request);
-    if (!shape.ok()) return false;
+    if (!shape.ok()) {
+        // Keep both selected blocks highlighted even when the requested shape
+        // is rejected by the safety limit.
+        return makeSegments(anchors, gPreviewSegments) && false;
+    }
     return makeSegments(shape.blocks, gPreviewSegments);
 }
 
@@ -875,8 +891,10 @@ void setSettings(core::ShapeMode mode, bool hollow,
     gHollow = hollow;
     gMaxBlocks = std::clamp<std::size_t>(maxBlocks, 1, kMaxPreviewBlocks);
     gPreviewEnabled = enabled;
-    if (gHasFirstPoint && gHasSecondPoint) {
-        if (!rebuildPreviewLocked()) gPreviewSegments.clear();
+    if (gHasFirstPoint || gHasSecondPoint) {
+        if (!rebuildPreviewLocked() && gPreviewSegments.empty()) {
+            // Preserve the saved anchors; they remain available for correction.
+        }
     }
 }
 
@@ -886,8 +904,7 @@ bool markFirstPoint() {
     gFirstPoint = gCurrentTarget;
     gHasFirstPoint = true;
     gHasSecondPoint = false;
-    gPreviewSegments.clear();
-    return true;
+    return rebuildPreviewLocked();
 }
 
 bool markSecondPoint() {
