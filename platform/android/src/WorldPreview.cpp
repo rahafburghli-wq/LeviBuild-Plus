@@ -66,6 +66,8 @@ constexpr std::string_view kPlayerGameTypeSignature =
     "FD 7B BE A9 F3 0B 00 F9 FD 03 00 91 F3 03 00 AA 00 20 00 91 ? ? ? ? 1F 14 00 71";
 constexpr std::string_view kBlockSourceSetBlockSignature =
     "FF 43 01 D1 FD 7B 02 A9 F5 1B 00 F9 F4 4F 04 A9 FD 83 00 91 55 D0 3B D5 E6 03 05 AA E5 03 04 AA A8 16 40 F9 A8 83 1F F8 FF FF 00 A9 E4 23 00 91 ? ? ? 94 F4 0B 40 F9 F3 03 00 2A";
+constexpr std::string_view kDimensionIdentitySignature =
+    "FD 7B BE A9 F4 4F 01 A9 FD 03 00 91 09 F4 41 F9 0A 00 40 F9 E8 03 03 AA";
 constexpr std::string_view kBlockChangeContextSignature =
     "29 00 80 52 1F A1 00 39 09 91 00 39 69 00 80 52 09 19 00 B9 49 00 80 52 1F E1 00 39 09 21 00 39 00 21 00 B9 C0 03 5F D6";
 
@@ -81,10 +83,9 @@ constexpr std::size_t kSelectionBoxMaterialOffset = 0x1090;
 constexpr std::size_t kScreenContextColorHolderOffset = 0x30;
 constexpr std::size_t kScreenContextTessellatorOffset = 0xB0;
 constexpr std::size_t kRenderMeshDataSize = 0x58;
-constexpr std::size_t kActorDimensionOffset = 0x1E0;
-constexpr std::size_t kDimensionBlockSourceOffset = 0xD0;
 constexpr std::size_t kBlockBlockTypeOffset = 0x68;
 constexpr std::size_t kBlockSourceSetBlockVtableOffset = 0xF8;
+constexpr std::size_t kDimensionIdentityVtableOffset = 0x28;
 constexpr std::size_t kBlockSourceMinHeightOffset = 0x42;
 constexpr std::size_t kBlockSourceMaxHeightOffset = 0x40;
 constexpr std::size_t kBuildBatchPerTick = 128;
@@ -175,6 +176,7 @@ HandItemFn gHandItem = nullptr;
 PlayerGameTypeFn gPlayerGameType = nullptr;
 BlockSourceSetBlockFn gBlockSourceSetBlock = nullptr;
 BlockChangeContextFn gBlockChangeContext = nullptr;
+std::uintptr_t gDimensionIdentity = 0;
 
 std::atomic_bool gEnabled{false};
 std::atomic_bool gAvailable{false}; // block targeting / Mark A/B
@@ -223,19 +225,72 @@ bool safeRead(const void* source, void* destination, std::size_t size) {
            static_cast<ssize_t>(size);
 }
 
+bool objectHasVtableMethod(const void* object, std::size_t slotOffset,
+                            std::uintptr_t expectedMethod) {
+    if (!validPointer(object) || !expectedMethod) return false;
+    std::uintptr_t vtable = 0;
+    if (!safeRead(object, &vtable, sizeof(vtable))) return false;
+    vtable &= 0x00FFFFFFFFFFFFFFULL;
+    if (vtable <= 0x10000) return false;
+    std::uintptr_t method = 0;
+    if (!safeRead(reinterpret_cast<const void*>(vtable + slotOffset),
+                  &method, sizeof(method))) return false;
+    method &= 0x00FFFFFFFFFFFFFFULL;
+    return method == (expectedMethod & 0x00FFFFFFFFFFFFFFULL);
+}
+
+void* discoverVtableField(void* owner, std::size_t& cachedOffset,
+                          std::size_t begin, std::size_t end,
+                          std::size_t slotOffset, std::uintptr_t expectedMethod) {
+    if (!validPointer(owner) || !expectedMethod) return nullptr;
+
+    const auto testOffset = [&](std::size_t offset) -> void* {
+        void* candidate = nullptr;
+        if (!safeRead(static_cast<std::byte*>(owner) + offset,
+                      &candidate, sizeof(candidate)) ||
+            !validPointer(candidate) ||
+            !objectHasVtableMethod(candidate, slotOffset, expectedMethod)) {
+            return nullptr;
+        }
+        return candidate;
+    };
+
+    if (cachedOffset != std::numeric_limits<std::size_t>::max()) {
+        if (void* cached = testOffset(cachedOffset)) return cached;
+        cachedOffset = std::numeric_limits<std::size_t>::max();
+    }
+
+    for (std::size_t offset = begin; offset + sizeof(void*) <= end;
+         offset += sizeof(void*)) {
+        if (void* found = testOffset(offset)) {
+            cachedOffset = offset;
+            return found;
+        }
+    }
+    return nullptr;
+}
+
 void* blockSourceForPlayer(void* player) {
-    if (!validPointer(player)) return nullptr;
-    void* dimension = nullptr;
-    if (!safeRead(static_cast<std::byte*>(player) + kActorDimensionOffset,
-                  &dimension, sizeof(dimension)) || !validPointer(dimension)) {
+    if (!validPointer(player) || !gDimensionIdentity || !gBlockSourceSetBlock)
         return nullptr;
-    }
-    void* source = nullptr;
-    if (!safeRead(static_cast<std::byte*>(dimension) + kDimensionBlockSourceOffset,
-                  &source, sizeof(source)) || !validPointer(source)) {
-        return nullptr;
-    }
-    return source;
+
+    // Discover the Dimension and BlockSource by their real 1.26.70.3 vtable
+    // methods. Cache offsets per server tick thread, but revalidate on every use
+    // so world/dimension swaps cannot leave stale pointers behind.
+    thread_local std::size_t dimensionOffset =
+        std::numeric_limits<std::size_t>::max();
+    thread_local std::size_t sourceOffset =
+        std::numeric_limits<std::size_t>::max();
+
+    void* dimension = discoverVtableField(
+        player, dimensionOffset, 0x100, 0x400,
+        kDimensionIdentityVtableOffset, gDimensionIdentity);
+    if (!dimension) return nullptr;
+
+    return discoverVtableField(
+        dimension, sourceOffset, 0, 0x400,
+        kBlockSourceSetBlockVtableOffset,
+        reinterpret_cast<std::uintptr_t>(gBlockSourceSetBlock));
 }
 
 const void* defaultBlockForType(const void* blockType) {
@@ -770,15 +825,17 @@ bool installRuntimeHooks() {
         const auto gameType = resolve(kPlayerGameTypeSignature);
         const auto setBlock = resolve(kBlockSourceSetBlockSignature);
         const auto changeContext = resolve(kBlockChangeContextSignature);
+        const auto dimensionIdentity = resolve(kDimensionIdentitySignature);
 
         if (serverTick && getBlock && itemBlockType && handItem && gameType &&
-            setBlock && changeContext) {
+            setBlock && changeContext && dimensionIdentity) {
             gBlockSourceGetBlock = reinterpret_cast<BlockSourceGetBlockFn>(getBlock);
             gItemBlockType = reinterpret_cast<ItemBlockTypeFn>(itemBlockType);
             gHandItem = reinterpret_cast<HandItemFn>(handItem);
             gPlayerGameType = reinterpret_cast<PlayerGameTypeFn>(gameType);
             gBlockSourceSetBlock = reinterpret_cast<BlockSourceSetBlockFn>(setBlock);
             gBlockChangeContext = reinterpret_cast<BlockChangeContextFn>(changeContext);
+            gDimensionIdentity = dimensionIdentity;
 
             gServerPlayerTickHook.emplace(
                 reinterpret_cast<void*>(serverTick),
@@ -796,8 +853,9 @@ bool installRuntimeHooks() {
             }
         } else if (auto* mod = ll::mod::NativeMod::current()) {
             mod->getLogger().warn(
-                "LeviBuild+: one or more 1.26.70 block-build signatures are unavailable; "
-                "preview can still work, but Build Shape is disabled.");
+                "LeviBuild+: one or more 1.26.70.3 block-build signatures are unavailable (serverTick={} getBlock={} itemBlockType={} handItem={} gameType={} setBlock={} changeContext={} dimensionIdentity={}); Build Shape is disabled.",
+                serverTick != 0, getBlock != 0, itemBlockType != 0, handItem != 0,
+                gameType != 0, setBlock != 0, changeContext != 0, dimensionIdentity != 0);
         }
     }
 
@@ -877,6 +935,7 @@ void shutdown() {
         gPlayerGameType = nullptr;
         gBlockSourceSetBlock = nullptr;
         gBlockChangeContext = nullptr;
+        gDimensionIdentity = 0;
         gBuildAvailable.store(false, std::memory_order_release);
         gRenderAvailable.store(false, std::memory_order_release);
         gAvailable.store(false, std::memory_order_release);
