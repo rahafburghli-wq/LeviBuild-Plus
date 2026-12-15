@@ -75,7 +75,7 @@ constexpr std::string_view kBlockChangeContextSignature =
 constexpr std::string_view kMinecraftLibrary = "libminecraftpe.so";
 
 // Android world offsets cross-checked against BedrockTools and BE-Matica 1.26.70.3.
-constexpr std::size_t kActorLevelOffset = 0x1F0;
+constexpr std::size_t kLevelHitResultVtableOffset = 0xA80;
 constexpr std::size_t kHitResultTypeOffset = 24;
 constexpr std::size_t kHitResultPositionOffset = 0x20; // BlockPos in Bedrock 1.26.70.3
 constexpr std::size_t kLevelRendererPlayerOffset = 0x440;
@@ -362,12 +362,15 @@ bool finiteVec(const Vec3& value) {
 bool getBlockTarget(void* player, core::BlockPos& out) {
     if (!validPointer(player)) return false;
 
-    auto* actorBytes = static_cast<std::byte*>(player);
-    void* level = nullptr;
-    if (!safeRead(actorBytes + kActorLevelOffset, &level, sizeof(level)) ||
-        !validPointer(level)) return false;
-
     if (!gLevelHitResult) return false;
+    thread_local std::size_t levelOffset =
+        std::numeric_limits<std::size_t>::max();
+    void* level = discoverVtableField(
+        player, levelOffset, 0x100, 0x400,
+        kLevelHitResultVtableOffset,
+        reinterpret_cast<std::uintptr_t>(gLevelHitResult));
+    if (!validPointer(level)) return false;
+
     void* hitResult = gLevelHitResult(level);
     if (!validPointer(hitResult)) return false;
 
