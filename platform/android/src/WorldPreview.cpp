@@ -270,7 +270,7 @@ bool blockSourceSetBlockIsExpected(void* source) {
     return (slot & 0x00FFFFFFFFFFFFFFULL) == setBlockAddress;
 }
 
-void logBuildInfo(const char* message, bool warning = false) {
+void logBuildInfo(std::string_view message, bool warning = false) {
     if (auto* mod = ll::mod::NativeMod::current()) {
         if (warning) mod->getLogger().warn("LeviBuild+: {}", message);
         else mod->getLogger().info("LeviBuild+: {}", message);
@@ -431,6 +431,137 @@ void tickDetour(void* player) {
     checkBuildTimeout();
 }
 
+void processBuildJob(void* serverPlayer) {
+    std::string report;
+    bool warning = false;
+    {
+        std::lock_guard lock(gBuildMutex);
+        if (!gBuildJob.queued && !gBuildJob.active) return;
+
+        if (gBuildJob.queued) {
+            if (!gPlayerGameType || gPlayerGameType(serverPlayer) != 1) {
+                report = "Build refused: enter Creative mode in a local world.";
+                warning = true;
+            } else {
+                const void* heldStack = gHandItem ? gHandItem(serverPlayer, 0) : nullptr;
+                const BlockTypeRef held = validPointer(heldStack)
+                    ? gItemBlockType(heldStack)
+                    : BlockTypeRef{};
+                const void* block = defaultBlockForType(held.blockType);
+                void* source = blockSourceForPlayer(serverPlayer);
+                if (!validPointer(block) || !validPointer(held.blockType)) {
+                    report = "Build refused: hold a placeable block in your main hand first.";
+                    warning = true;
+                } else if (!source || !blockSourceSetBlockIsExpected(source)) {
+                    report = "Build refused: this world’s block-source API did not pass its safety check.";
+                    warning = true;
+                } else {
+                    gBuildJob.block = block;
+                    gBuildJob.blockType = held.blockType;
+                    gBuildJob.blockSource = source;
+                    gBuildJob.queued = false;
+                    gBuildJob.active = true;
+                    report = "Build started using the block in your main hand. Keep the world open until it finishes.";
+                }
+            }
+
+            if (warning) gBuildJob = {};
+        }
+
+        if (gBuildJob.active) {
+            if (!gPlayerGameType || gPlayerGameType(serverPlayer) != 1) {
+                report = "Build stopped because the player is no longer in Creative mode.";
+                warning = true;
+                gBuildJob = {};
+            } else {
+                void* source = blockSourceForPlayer(serverPlayer);
+                if (!source || untaggedAddress(source) != untaggedAddress(gBuildJob.blockSource) ||
+                    !blockSourceSetBlockIsExpected(source)) {
+                    report = "Build stopped: the world or block-source changed, or its safety check failed.";
+                    warning = true;
+                    gBuildJob = {};
+                } else {
+                    std::int16_t minHeight = -64;
+                    std::int16_t maxHeight = 320;
+                    const bool hasHeightRange =
+                        safeRead(static_cast<std::byte*>(source) + kBlockSourceMinHeightOffset,
+                                 &minHeight, sizeof(minHeight)) &&
+                        safeRead(static_cast<std::byte*>(source) + kBlockSourceMaxHeightOffset,
+                                 &maxHeight, sizeof(maxHeight)) &&
+                        maxHeight > minHeight &&
+                        static_cast<int>(maxHeight) - static_cast<int>(minHeight) < 1024;
+
+                    std::size_t processed = 0;
+                    while (processed < kBuildBatchPerTick &&
+                           gBuildJob.cursor < gBuildJob.blocks.size()) {
+                        const core::BlockPos position = gBuildJob.blocks[gBuildJob.cursor++];
+                        ++processed;
+
+                        if (hasHeightRange &&
+                            (position.y < minHeight || position.y >= maxHeight)) {
+                            ++gBuildJob.failed;
+                            continue;
+                        }
+
+                        void* current = gBlockSourceGetBlock(source, position);
+                        if (!validPointer(current)) {
+                            ++gBuildJob.failed;
+                            continue;
+                        }
+
+                        const void* currentType = nullptr;
+                        if (!safeRead(static_cast<std::byte*>(current) + kBlockBlockTypeOffset,
+                                      &currentType, sizeof(currentType))) {
+                            ++gBuildJob.failed;
+                            continue;
+                        }
+                        if (validPointer(currentType) &&
+                            untaggedAddress(currentType) ==
+                                untaggedAddress(gBuildJob.blockType)) {
+                            ++gBuildJob.skipped;
+                            continue;
+                        }
+
+                        BlockChangeContext context = gBlockChangeContext(0);
+                        const bool changed = gBlockSourceSetBlock(
+                            source, &position, gBuildJob.block, 3, nullptr, &context);
+                        void* placedBlock = changed
+                            ? gBlockSourceGetBlock(source, position)
+                            : nullptr;
+                        const void* placedType = nullptr;
+                        if (changed && validPointer(placedBlock) &&
+                            safeRead(static_cast<std::byte*>(placedBlock) + kBlockBlockTypeOffset,
+                                     &placedType, sizeof(placedType)) &&
+                            untaggedAddress(placedType) ==
+                                untaggedAddress(gBuildJob.blockType)) {
+                            ++gBuildJob.placed;
+                        } else {
+                            ++gBuildJob.failed;
+                        }
+                    }
+
+                    if (gBuildJob.cursor >= gBuildJob.blocks.size()) {
+                        report = "Build finished: " + std::to_string(gBuildJob.placed) +
+                            " placed, " + std::to_string(gBuildJob.skipped) +
+                            " already matched, " + std::to_string(gBuildJob.failed) +
+                            " failed. Directional block states use their default orientation.";
+                        gBuildJob = {};
+                    }
+                }
+            }
+        }
+    }
+    if (!report.empty()) logBuildInfo(report, warning);
+}
+
+std::uint64_t serverPlayerTickDetour(void* player, void* a1, void* a2, void* a3) {
+    const auto original = gServerPlayerTickOriginal;
+    if (!original) return 0;
+    const auto result = original(player, a1, a2, a3);
+    processBuildJob(player);
+    return result;
+}
+
 class ScopedWhiteShaderColor {
 public:
     explicit ScopedWhiteShaderColor(void* screenContext) {
@@ -542,78 +673,192 @@ std::uintptr_t resolve(std::string_view signature) {
     return pl::memory::resolveSignature(signature, kMinecraftLibrary);
 }
 
-} // namespace
-
-bool initialize() {
+bool installRuntimeHooks() {
     std::lock_guard lock(gInstallMutex);
-    if (gAvailable) return true;
+    if (!gEnabled.load(std::memory_order_acquire)) return false;
 
-    const auto normalTick = resolve(kNormalTickSignature);
-    const auto renderLevel = resolve(kRenderLevelSignature);
-    const auto tessellatorBegin = resolve(kTessellatorBeginSignature);
-    const auto tessellatorColor = resolve(kTessellatorColorSignature);
-    const auto tessellatorVertex = resolve(kTessellatorVertexSignature);
-    const auto renderMesh = resolve(kRenderMeshSignature);
-
-    if (!normalTick || !renderLevel || !tessellatorBegin ||
-        !tessellatorColor || !tessellatorVertex || !renderMesh) {
-        if (auto* mod = ll::mod::NativeMod::current()) {
-            mod->getLogger().warn(
-                "LeviBuild+: this Minecraft build did not match the preview signatures; "
-                "world preview was not installed.");
+    if (!gAvailable.load(std::memory_order_acquire)) {
+        const auto normalTick = resolve(kNormalTickSignature);
+        auto renderLevel = resolve(kRenderLevelSignature);
+        if (!renderLevel) {
+            const auto renderTail = resolve(kRenderLevelTailSignature);
+            if (renderTail > kRenderLevelTailOffset) {
+                renderLevel = renderTail - kRenderLevelTailOffset;
+            }
         }
-        return false;
+        const auto tessellatorBegin = resolve(kTessellatorBeginSignature);
+        const auto tessellatorColor = resolve(kTessellatorColorSignature);
+        const auto tessellatorVertex = resolve(kTessellatorVertexSignature);
+        const auto renderMesh = resolve(kRenderMeshSignature);
+
+        if (!normalTick || !renderLevel || !tessellatorBegin ||
+            !tessellatorColor || !tessellatorVertex || !renderMesh) {
+            if (auto* mod = ll::mod::NativeMod::current()) {
+                mod->getLogger().warn(
+                    "LeviBuild+: 1.26.70 Android preview signatures are not all available yet; "
+                    "the mod will retry when Minecraft loads.");
+            }
+        } else {
+            gTessellatorBegin = reinterpret_cast<TessellatorBeginFn>(tessellatorBegin);
+            gTessellatorColor = reinterpret_cast<TessellatorColorFn>(tessellatorColor);
+            gTessellatorVertex = reinterpret_cast<TessellatorVertexFn>(tessellatorVertex);
+            gRenderMesh = reinterpret_cast<RenderMeshFn>(renderMesh);
+
+            gTickHook.emplace(reinterpret_cast<void*>(normalTick),
+                              reinterpret_cast<void*>(&tickDetour),
+                              reinterpret_cast<void**>(&gTickOriginal));
+            if (!gTickHook->installed()) {
+                gTickHook.reset();
+                gTickOriginal = nullptr;
+            } else {
+                gRenderLevelHook.emplace(reinterpret_cast<void*>(renderLevel),
+                                         reinterpret_cast<void*>(&renderLevelDetour),
+                                         reinterpret_cast<void**>(&gRenderLevelOriginal));
+                if (!gRenderLevelHook->installed()) {
+                    gRenderLevelHook.reset();
+                    gTickHook.reset();
+                    gTickOriginal = nullptr;
+                    gRenderLevelOriginal = nullptr;
+                } else {
+                    gAvailable.store(true, std::memory_order_release);
+                    if (auto* mod = ll::mod::NativeMod::current()) {
+                        mod->getLogger().info(
+                            "LeviBuild+: Bedrock 1.26.70 Android preview hooks installed.");
+                    }
+                }
+            }
+        }
     }
 
-    gTessellatorBegin = reinterpret_cast<TessellatorBeginFn>(tessellatorBegin);
-    gTessellatorColor = reinterpret_cast<TessellatorColorFn>(tessellatorColor);
-    gTessellatorVertex = reinterpret_cast<TessellatorVertexFn>(tessellatorVertex);
-    gRenderMesh = reinterpret_cast<RenderMeshFn>(renderMesh);
+    if (!gBuildAvailable.load(std::memory_order_acquire)) {
+        const auto serverTick = resolve(kServerPlayerTickSignature);
+        const auto getBlock = resolve(kBlockSourceGetBlockSignature);
+        const auto itemBlockType = resolve(kItemBlockTypeSignature);
+        const auto handItem = resolve(kHandItemSignature);
+        const auto gameType = resolve(kPlayerGameTypeSignature);
+        const auto setBlock = resolve(kBlockSourceSetBlockSignature);
+        const auto changeContext = resolve(kBlockChangeContextSignature);
 
-    gTickHook.emplace(reinterpret_cast<void*>(normalTick),
-                      reinterpret_cast<void*>(&tickDetour),
-                      reinterpret_cast<void**>(&gTickOriginal));
-    if (!gTickHook->installed()) {
-        gTickHook.reset();
-        gTickOriginal = nullptr;
-        return false;
+        if (serverTick && getBlock && itemBlockType && handItem && gameType &&
+            setBlock && changeContext) {
+            gBlockSourceGetBlock = reinterpret_cast<BlockSourceGetBlockFn>(getBlock);
+            gItemBlockType = reinterpret_cast<ItemBlockTypeFn>(itemBlockType);
+            gHandItem = reinterpret_cast<HandItemFn>(handItem);
+            gPlayerGameType = reinterpret_cast<PlayerGameTypeFn>(gameType);
+            gBlockSourceSetBlock = reinterpret_cast<BlockSourceSetBlockFn>(setBlock);
+            gBlockChangeContext = reinterpret_cast<BlockChangeContextFn>(changeContext);
+
+            gServerPlayerTickHook.emplace(
+                reinterpret_cast<void*>(serverTick),
+                reinterpret_cast<void*>(&serverPlayerTickDetour),
+                reinterpret_cast<void**>(&gServerPlayerTickOriginal));
+            if (gServerPlayerTickHook->installed()) {
+                gBuildAvailable.store(true, std::memory_order_release);
+                if (auto* mod = ll::mod::NativeMod::current()) {
+                    mod->getLogger().info(
+                        "LeviBuild+: guarded Creative build hook installed for local worlds.");
+                }
+            } else {
+                gServerPlayerTickHook.reset();
+                gServerPlayerTickOriginal = nullptr;
+            }
+        } else if (auto* mod = ll::mod::NativeMod::current()) {
+            mod->getLogger().warn(
+                "LeviBuild+: one or more 1.26.70 block-build signatures are unavailable; "
+                "preview can still work, but Build Shape is disabled.");
+        }
     }
 
-    gRenderLevelHook.emplace(reinterpret_cast<void*>(renderLevel),
-                             reinterpret_cast<void*>(&renderLevelDetour),
-                             reinterpret_cast<void**>(&gRenderLevelOriginal));
-    if (!gRenderLevelHook->installed()) {
-        gRenderLevelHook.reset();
-        gTickHook.reset();
-        gTickOriginal = nullptr;
-        gRenderLevelOriginal = nullptr;
-        return false;
-    }
+    return gAvailable.load(std::memory_order_acquire);
+}
 
-    gAvailable = true;
-    if (auto* mod = ll::mod::NativeMod::current()) {
-        mod->getLogger().info("LeviBuild+: Android world preview hooks installed");
+void* dlopenDetour(const char* filename, int flags) {
+    const auto original = gDlopenOriginal;
+    void* handle = original ? original(filename, flags) : nullptr;
+    if (handle && filename && !(flags & RTLD_NOLOAD) &&
+        gEnabled.load(std::memory_order_acquire) &&
+        std::strstr(filename, "libminecraftpe.so") != nullptr) {
+        installRuntimeHooks();
+    }
+    return handle;
+}
+
+bool installDlopenWatcher() {
+    std::lock_guard lock(gInstallMutex);
+    if (gDlopenHook && gDlopenHook->installed()) return true;
+
+    void* libdl = dlopen("libdl.so", RTLD_NOW);
+    if (!libdl) return false;
+    void* symbol = dlsym(libdl, "dlopen");
+    if (symbol) {
+        gDlopenHook.emplace(symbol, reinterpret_cast<void*>(&dlopenDetour),
+                             reinterpret_cast<void**>(&gDlopenOriginal));
+    }
+    dlclose(libdl);
+    if (!gDlopenHook || !gDlopenHook->installed()) {
+        gDlopenHook.reset();
+        gDlopenOriginal = nullptr;
+        return false;
     }
     return true;
 }
 
-void shutdown() {
-    std::lock_guard lock(gInstallMutex);
-    gRenderLevelHook.reset();
-    gTickHook.reset();
-    gTickOriginal = nullptr;
-    gRenderLevelOriginal = nullptr;
-    gTessellatorBegin = nullptr;
-    gTessellatorColor = nullptr;
-    gTessellatorVertex = nullptr;
-    gRenderMesh = nullptr;
-    gAvailable = false;
+} // namespace
 
-    std::lock_guard stateLock(gStateMutex);
-    gHasCurrentTarget = false;
-    gHasFirstPoint = false;
-    gHasSecondPoint = false;
-    gPreviewSegments.clear();
+bool initialize() {
+    gEnabled.store(true, std::memory_order_release);
+
+    // LeviLauncher can enable a mod before the Bedrock .so is loaded. Try the
+    // already-loaded case first; otherwise watch dlopen and install after the
+    // game library becomes available.
+    void* minecraft = dlopen("libminecraftpe.so", RTLD_NOW | RTLD_NOLOAD);
+    if (minecraft) {
+        const bool installed = installRuntimeHooks();
+        dlclose(minecraft);
+        if (installed) return true;
+    }
+
+    installDlopenWatcher();
+    return gAvailable.load(std::memory_order_acquire);
+}
+
+void shutdown() {
+    gEnabled.store(false, std::memory_order_release);
+    {
+        std::lock_guard lock(gInstallMutex);
+        gRenderLevelHook.reset();
+        gTickHook.reset();
+        gServerPlayerTickHook.reset();
+        gDlopenHook.reset();
+        gDlopenOriginal = nullptr;
+        gServerPlayerTickOriginal = nullptr;
+        gTickOriginal = nullptr;
+        gRenderLevelOriginal = nullptr;
+        gTessellatorBegin = nullptr;
+        gTessellatorColor = nullptr;
+        gTessellatorVertex = nullptr;
+        gRenderMesh = nullptr;
+        gBlockSourceGetBlock = nullptr;
+        gItemBlockType = nullptr;
+        gHandItem = nullptr;
+        gPlayerGameType = nullptr;
+        gBlockSourceSetBlock = nullptr;
+        gBlockChangeContext = nullptr;
+        gBuildAvailable.store(false, std::memory_order_release);
+        gAvailable.store(false, std::memory_order_release);
+    }
+
+    {
+        std::lock_guard buildLock(gBuildMutex);
+        gBuildJob = {};
+    }
+    {
+        std::lock_guard stateLock(gStateMutex);
+        gHasCurrentTarget = false;
+        gHasFirstPoint = false;
+        gHasSecondPoint = false;
+        gPreviewSegments.clear();
+    }
 }
 
 void setSettings(core::ShapeMode mode, bool hollow,
