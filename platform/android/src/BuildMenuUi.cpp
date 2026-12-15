@@ -72,6 +72,7 @@ struct Layout {
     Rect markA;
     Rect markB;
     Rect clear;
+    Rect buildShape;
     Rect settings;
 };
 
@@ -126,6 +127,7 @@ Layout makeLayout(float width, float height) {
         layout.markB = {innerX + halfW + gap, top + 266.0f * layout.scale,
                         halfW, 60.0f * layout.scale};
         layout.clear = {innerX, top + 344.0f * layout.scale, innerW, 48.0f * layout.scale};
+        layout.buildShape = {innerX, top + 402.0f * layout.scale, innerW, 48.0f * layout.scale};
         layout.settings = {innerX, cardY + cardH - 66.0f * layout.scale,
                            innerW, 48.0f * layout.scale};
         layout.close = {layout.panel.x + panelW - 62.0f * layout.scale,
@@ -158,6 +160,7 @@ Layout makeLayout(float width, float height) {
         layout.markB = {innerX + halfW + gap, cardY + 204.0f * layout.scale,
                         halfW, 55.0f * layout.scale};
         layout.clear = {innerX, cardY + 274.0f * layout.scale, innerW, 46.0f * layout.scale};
+        layout.buildShape = {innerX, cardY + 332.0f * layout.scale, innerW, 48.0f * layout.scale};
         layout.settings = {innerX, cardY + cardH - 62.0f * layout.scale,
                            innerW, 44.0f * layout.scale};
         layout.close = {layout.panel.x + panelW - 58.0f * layout.scale,
@@ -401,20 +404,22 @@ void render() {
                 pointB, true, s);
     drawButton(commands, layout.clear, "CLEAR SELECTION",
                 false, false, s);
+    drawButton(commands, layout.buildShape, "BUILD SHAPE",
+                pointA && pointB, true, s);
 
     const std::string status = std::string("POINT A  ") + (pointA ? "READY" : "NOT SET")
         + "     \u2022     POINT B  " + (pointB ? "READY" : "NOT SET");
-    addText(commands, innerX, layout.card.y + 405.0f * s,
+    addText(commands, innerX, layout.card.y + (layout.portrait ? 390.0f : 462.0f) * s,
             innerW, 25.0f * s, status, 12.0f * s,
             (pointA && pointB) ? kAccent : kMuted);
 
     if (layout.portrait) {
-        addText(commands, innerX, layout.card.y + 360.0f * s,
-                innerW, 40.0f * s, "Pick a shape, mark A then B.",
+        addText(commands, innerX, layout.card.y + 430.0f * s,
+                innerW, 40.0f * s, "Hold a block in Creative, then Build Shape.",
                 13.0f * s, kMuted);
     } else {
-        addText(commands, innerX, layout.card.y + 458.0f * s,
-                innerW, 40.0f * s, "A saves the start point. B updates the live ghost preview.",
+        addText(commands, innerX, layout.card.y + 504.0f * s,
+                innerW, 40.0f * s, "Hold a block in Creative. Build Shape works in local worlds.",
                 13.0f * s, kMuted);
     }
     drawButton(commands, layout.settings, "MORE SETTINGS",
@@ -486,6 +491,10 @@ bool handleTouch(const pl::input::TouchEvent& event) {
     }
     if (layout.clear.contains(x, y)) {
         if (callbacks.clearPreview) callbacks.clearPreview();
+        return true;
+    }
+    if (layout.buildShape.contains(x, y)) {
+        if (callbacks.buildShape) callbacks.buildShape();
         return true;
     }
 
