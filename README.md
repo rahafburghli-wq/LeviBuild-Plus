@@ -2,7 +2,7 @@
 
 **An Android-only multi-block building LeviPack for Minecraft Bedrock and LeviLauncher.**
 
-LeviBuild+ is an original Bedrock implementation inspired by the fast shape-building workflow of Java mods such as Effortless Building. Pick a tool, mark the dimensions, inspect a preview, then confirm placement.
+LeviBuild+ is an original Bedrock implementation inspired by the shape-building workflow of Java mods such as Effortless Building. Its Android Builder opens as a translucent, touch-driven radial shape wheel with a focused control panel for fill style and anchor points. Pick a tool, mark the dimensions, and inspect the preview.
 
 ## Target
 
@@ -17,7 +17,9 @@ There is no Windows or LeviLamina target in this repository.
 
 - Line, wall, floor, cube, circle, cylinder and sphere tools.
 - Filled and hollow modes where applicable.
-- Touch-first selection and a clear preview / confirm / cancel flow.
+- Touch-first radial shape wheel with seven tappable shape sectors.
+- Clean dark-and-green Builder panel with Filled/Hollow controls, anchor status, close action and a shortcut to advanced settings.
+- Preview / clear workflow with floating Build, A, B and Clear touch buttons.
 - Mirror and repeat/array building.
 - Replace filters and block palette randomizer.
 - Survival inventory accounting; no free block generation.
@@ -28,7 +30,7 @@ There is no Windows or LeviLamina target in this repository.
 
 **In the repository:** a C++20 shape-coordinate generator and tests; an Android Preloader lifecycle entry point; a LeviLauncher Mod Menu settings module; default config files; and an Android ARM64 GitHub Actions package workflow.
 
-**Implemented but not yet device-verified:** an Android world-render hook for a wireframe shape preview, plus touch buttons to mark two target blocks and clear the preview. It uses dynamically resolved runtime signatures and refuses to install if required signatures are missing.
+**Implemented but not yet device-verified:** a custom touch-driven radial Builder overlay, the grouped Preloader V2 settings panel, styled floating shortcuts, and an Android world-render hook for a wireframe shape preview. It uses dynamically resolved runtime signatures and refuses to install if required signatures are missing.
 
 **Still under development:** verified 1.26.70 runtime compatibility, actual Bedrock block placement, inventory transactions, undo/redo integration, and real-device visual testing. The preview code is a development milestone, not a finished building release. The current native module is a loading/configuration shell plus geometry core, not yet a working automatic builder. Do not treat an artifact as a finished feature release until those parts are implemented and tested.
 
