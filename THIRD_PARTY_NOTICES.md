@@ -31,3 +31,14 @@ copies or substantial portions of the Software.
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+
+
+## Bedrock 1.26.70.3 Android ARM64 ABI reference
+
+The updated render and block-placement signature patterns, plus the game object layout and function ABI cross-checks, were verified against the public Android implementation and documentation in:
+
+- Project: https://github.com/M-yer/BE-Matica
+- Referenced game build: Minecraft Bedrock 1.26.70.3, Android ARM64
+- Project license: GNU GPL-3.0
+
+LeviBuild+ does not bundle BE-Matica or link its binaries. The project uses the public version-specific compatibility information as a reference; its preview and guarded shape-placement integration is maintained in this repository.
