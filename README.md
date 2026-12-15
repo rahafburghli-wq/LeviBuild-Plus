@@ -28,7 +28,9 @@ There is no Windows or LeviLamina target in this repository.
 
 **In the repository:** a C++20 shape-coordinate generator and tests; an Android Preloader lifecycle entry point; a LeviLauncher Mod Menu settings module; default config files; and an Android ARM64 GitHub Actions package workflow.
 
-**Still under development:** in-game point selection, world preview rendering, actual Bedrock block placement, inventory transactions, undo/redo integration, and real-device validation. The current native module is a loading/configuration shell plus geometry core, not yet a working automatic builder. Do not treat an artifact as a finished feature release until those parts are implemented and tested.
+**Implemented but not yet device-verified:** an Android world-render hook for a wireframe shape preview, plus touch buttons to mark two target blocks and clear the preview. It uses dynamically resolved runtime signatures and refuses to install if required signatures are missing.
+
+**Still under development:** verified 1.26.70 runtime compatibility, actual Bedrock block placement, inventory transactions, undo/redo integration, and real-device visual testing. The preview code is a development milestone, not a finished building release. The current native module is a loading/configuration shell plus geometry core, not yet a working automatic builder. Do not treat an artifact as a finished feature release until those parts are implemented and tested.
 
 ## Build and test the geometry core
 
