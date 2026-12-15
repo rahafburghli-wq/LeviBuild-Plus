@@ -495,6 +495,11 @@ bool handleTouch(const pl::input::TouchEvent& event) {
         return true;
     }
 
+    if (!layout.panel.contains(x, y)) {
+        close();
+        return true;
+    }
+
     // Consume world touches while the modal builder is open so they cannot
     // break/place blocks behind the menu.
     return true;
