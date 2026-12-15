@@ -898,9 +898,64 @@ void clearSelection() {
     gPreviewSegments.clear();
 }
 
+bool requestBuild() {
+    if (!gAvailable.load(std::memory_order_acquire)) initialize();
+    if (!gAvailable.load(std::memory_order_acquire)) {
+        logBuildInfo("Build unavailable: enter a world so the Bedrock preview hooks can finish loading.", true);
+        return false;
+    }
+    if (!gBuildAvailable.load(std::memory_order_acquire)) {
+        initialize();
+        if (!gBuildAvailable.load(std::memory_order_acquire)) {
+            logBuildInfo("Build Shape is unavailable for this game runtime because the required block APIs did not resolve.", true);
+            return false;
+        }
+    }
+
+    core::ShapeRequest request;
+    {
+        std::lock_guard lock(gStateMutex);
+        if (!gHasFirstPoint || !gHasSecondPoint) {
+            logBuildInfo("Mark both point A and point B before building.", true);
+            return false;
+        }
+        request = {
+            .mode = gShapeMode,
+            .start = gFirstPoint,
+            .end = gSecondPoint,
+            .hollow = gHollow,
+            .max_blocks = std::clamp<std::size_t>(gMaxBlocks, 1, kMaxPreviewBlocks)
+        };
+    }
+
+    const auto shape = core::generate_shape(request);
+    if (!shape.ok() || shape.blocks.empty()) {
+        logBuildInfo("Build refused: the shape is empty or exceeds the configured block limit.", true);
+        return false;
+    }
+
+    {
+        std::lock_guard lock(gBuildMutex);
+        if (gBuildJob.queued || gBuildJob.active) {
+            logBuildInfo("A build is already queued or running.", true);
+            return false;
+        }
+        gBuildJob = {};
+        gBuildJob.blocks = shape.blocks;
+        gBuildJob.queued = true;
+        gBuildJob.requestedAt = std::chrono::steady_clock::now();
+    }
+
+    logBuildInfo("Build queued. Hold the block you want to use in your main hand; the build runs only in a local Creative world.");
+    return true;
+}
+
+bool buildAvailable() {
+    return gBuildAvailable.load(std::memory_order_acquire);
+}
+
 bool available() {
-    std::lock_guard lock(gInstallMutex);
-    return gAvailable;
+    return gAvailable.load(std::memory_order_acquire);
 }
 
 } // namespace levibuild::android::preview
