@@ -1,6 +1,9 @@
 #include "WorldPreview.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <dlfcn.h>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -15,6 +18,8 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include <sys/uio.h>
+#include <unistd.h>
 
 #include <pl/Logger.hpp>
 #include <pl/Mod.hpp>
@@ -29,16 +34,37 @@ namespace {
 // addresses. If a signature cannot be resolved, preview hooks are not installed.
 constexpr std::string_view kNormalTickSignature =
     "? ? ? FC ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 54 D0 3B D5 F3 03 00 AA ? ? ? F9 ? ? ? F8 ? ? ? 39";
+// Android ARM64 signatures checked against the public BE-Matica 1.26.70.3 SDK.
+// A tail fallback handles RenderLevel when another mod has already patched its prologue.
 constexpr std::string_view kRenderLevelSignature =
-    "? ? ? D1 ? ? ? FD ? ? ? 6D ? ? ? 6D ? ? ? 6D ? ? ? A9 ? ? ? F9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 57 D0 3B D5 F3 03 00 AA";
+    "FF 83 07 D1 EE AB 00 FD ED B3 15 6D EB AB 16 6D E9 A3 17 6D FD FB 18 A9";
+constexpr std::string_view kRenderLevelTailSignature =
+    "E9 A3 17 6D FD FB 18 A9 FC CF 00 F9 FA 67 1A A9 F8 5F 1B A9 F6 57 1C A9 F4 4F 1D A9 FD 23 06 91 57 D0 3B D5";
+constexpr std::uintptr_t kRenderLevelTailOffset = 16;
 constexpr std::string_view kTessellatorBeginSignature =
-    "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? 39 ? ? ? 39 08 01 09 2A";
+    "FD 7B BC A9 F8 5F 01 A9 F6 57 02 A9 F4 4F 03 A9 FD 03 00 91 08 60 4A 39";
 constexpr std::string_view kTessellatorColorSignature =
-    "? ? ? 52 ? ? ? 39 04 01 27 1E 00 08 24 1E 21 08 24 1E 42 08 24 1E 63 08 24 1E 08 00 38 1E";
+    "E8 6F A8 52 0C 50 49 39 04 01 27 1E 00 08 24 1E 21 08 24 1E 42 08 24 1E";
 constexpr std::string_view kTessellatorVertexSignature =
-    "? ? ? D1 ? ? ? FD ? ? ? 6D ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 5B D0 3B D5 ? ? ? F9 ? ? ? F9 ? ? ? B9";
+    "FF C3 02 D1 EA 1B 00 FD E9 23 04 6D FD 7B 05 A9 FC 6F 06 A9 FA 67 07 A9 F8 5F 08 A9 F6 57 09 A9 F4 4F 0A A9 FD 43 01 91 5B D0 3B D5 68 17 40 F9";
 constexpr std::string_view kRenderMeshSignature =
-    "? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 FD 03 00 91 ? ? ? D1 57 D0 3B D5 F6 03 00 AA E0 03 01 AA ? ? ? F9 F4 03 03 AA F5 03 02 AA";
+    "FD 7B BC A9 FC 5F 01 A9 F6 57 02 A9 F4 4F 03 A9 FD 03 00 91 FF C3 09 D1 57 D0 3B D5 F6 03 00 AA";
+
+// Game-thread-only bulk placement signatures for the same Bedrock ARM64 build.
+constexpr std::string_view kServerPlayerTickSignature =
+    "FF C3 03 D1 FD 7B 0A A9 F9 5B 00 F9 F8 5F 0C A9 F6 57 0D A9 F4 4F 0E A9 FD 83 02 91 58 D0 3B D5 F3 03 00 AA 00 20 00 91 08 17 40 F9 A8 83 1F F8 ? ? ? ? ? ? ? ? E0 03 13 AA";
+constexpr std::string_view kBlockSourceGetBlockSignature =
+    "FF 03 01 D1 FD 7B 01 A9 F6 57 02 A9 F4 4F 03 A9 FD 43 00 91 56 D0 3B D5 C8 16 40 F9 E8 07 00 F9 28 04 40 B9 09 84 C0 79 1F 01 09 6B ? ? ? ? 09 80 C0 79 F3 03 00 AA";
+constexpr std::string_view kItemBlockTypeSignature =
+    "FD 7B BE A9 F3 0B 00 F9 FD 03 00 91 F3 03 00 AA ? ? ? ? ? ? ? ? E0 03 13 AA ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? 08 FD DF 08";
+constexpr std::string_view kHandItemSignature =
+    "28 1C 00 12 1F 05 00 71 ? ? ? ? 08 00 40 F9 01 39 41 F9 20 00 1F D6";
+constexpr std::string_view kPlayerGameTypeSignature =
+    "FD 7B BE A9 F3 0B 00 F9 FD 03 00 91 F3 03 00 AA 00 20 00 91 ? ? ? ? 1F 14 00 71";
+constexpr std::string_view kBlockSourceSetBlockSignature =
+    "FF 43 01 D1 FD 7B 02 A9 F5 1B 00 F9 F4 4F 04 A9 FD 83 00 91 55 D0 3B D5 E6 03 05 AA E5 03 04 AA A8 16 40 F9 A8 83 1F F8 FF FF 00 A9 E4 23 00 91 ? ? ? 94 F4 0B 40 F9 F3 03 00 2A";
+constexpr std::string_view kBlockChangeContextSignature =
+    "29 00 80 52 1F A1 00 39 09 91 00 39 69 00 80 52 09 19 00 B9 49 00 80 52 1F E1 00 39 09 21 00 39 00 21 00 B9 C0 03 5F D6";
 
 constexpr std::string_view kMinecraftLibrary = "libminecraftpe.so";
 
@@ -49,12 +75,19 @@ constexpr std::size_t kHitResultTypeOffset = 24;
 constexpr std::size_t kHitResultStartPositionOffset = 0;
 constexpr std::size_t kHitResultPositionOffset = 44;
 constexpr std::size_t kLevelRendererPlayerOffset = 0x440;
-constexpr std::size_t kCameraPositionOffset = 0x61C;
+constexpr std::size_t kCameraPositionOffset = 0x628;
 constexpr std::size_t kSelectionBoxMaterialOffset = 0x1090;
 constexpr std::size_t kScreenContextColorHolderOffset = 0x30;
 constexpr std::size_t kShaderColorDirtyOffset = 0x10;
 constexpr std::size_t kScreenContextTessellatorOffset = 0xB0;
 constexpr std::size_t kRenderMeshDataSize = 0x58;
+constexpr std::size_t kActorDimensionOffset = 0x1E0;
+constexpr std::size_t kDimensionBlockSourceOffset = 0xD0;
+constexpr std::size_t kBlockBlockTypeOffset = 0x68;
+constexpr std::size_t kBlockSourceSetBlockVtableOffset = 0xF8;
+constexpr std::size_t kBlockSourceMinHeightOffset = 0x42;
+constexpr std::size_t kBlockSourceMaxHeightOffset = 0x40;
+constexpr std::size_t kBuildBatchPerTick = 128;
 
 constexpr std::size_t kMaxPreviewBlocks = 8192;
 constexpr std::size_t kMaxPreviewEdges = 30000;
@@ -102,6 +135,20 @@ using TessellatorBeginFn = void (*)(void*, void*, int, int, int);
 using TessellatorColorFn = void (*)(void*, float, float, float, float);
 using TessellatorVertexFn = void (*)(void*, float, float, float);
 using RenderMeshFn = void (*)(void*, void*, void*, char*);
+using DlopenFn = void* (*)(const char*, int);
+using ServerPlayerTickFn = std::uint64_t (*)(void*, void*, void*, void*);
+using BlockSourceGetBlockFn = void* (*)(void*, const core::BlockPos&);
+struct BlockTypeRef { void* blockType{}; std::uint64_t extra{}; };
+using ItemBlockTypeFn = BlockTypeRef (*)(const void*);
+using HandItemFn = const void* (*)(void*, std::uint8_t);
+using PlayerGameTypeFn = int (*)(void*);
+struct BlockChangeContext {
+    alignas(8) unsigned char raw[0x40]{};
+    ~BlockChangeContext() {}
+};
+using BlockChangeContextFn = BlockChangeContext (*)(std::uint32_t);
+using BlockSourceSetBlockFn =
+    bool (*)(void*, const core::BlockPos*, const void*, int, const void*, const void*);
 
 TickFn gTickOriginal = nullptr;
 RenderLevelFn gRenderLevelOriginal = nullptr;
@@ -112,10 +159,39 @@ RenderMeshFn gRenderMesh = nullptr;
 
 std::optional<pl::memory::HookHandle> gTickHook;
 std::optional<pl::memory::HookHandle> gRenderLevelHook;
+std::optional<pl::memory::HookHandle> gServerPlayerTickHook;
+std::optional<pl::memory::HookHandle> gDlopenHook;
 std::mutex gInstallMutex;
 std::mutex gStateMutex;
+std::mutex gBuildMutex;
 
-bool gAvailable = false;
+DlopenFn gDlopenOriginal = nullptr;
+ServerPlayerTickFn gServerPlayerTickOriginal = nullptr;
+BlockSourceGetBlockFn gBlockSourceGetBlock = nullptr;
+ItemBlockTypeFn gItemBlockType = nullptr;
+HandItemFn gHandItem = nullptr;
+PlayerGameTypeFn gPlayerGameType = nullptr;
+BlockSourceSetBlockFn gBlockSourceSetBlock = nullptr;
+BlockChangeContextFn gBlockChangeContext = nullptr;
+
+std::atomic_bool gEnabled{false};
+std::atomic_bool gAvailable{false};
+std::atomic_bool gBuildAvailable{false};
+
+struct BuildJob {
+    std::vector<core::BlockPos> blocks;
+    std::size_t cursor{};
+    std::size_t placed{};
+    std::size_t skipped{};
+    std::size_t failed{};
+    const void* block{};
+    const void* blockType{};
+    void* blockSource{};
+    bool queued{};
+    bool active{};
+    std::chrono::steady_clock::time_point requestedAt{};
+};
+BuildJob gBuildJob;
 bool gPreviewEnabled = true;
 bool gHollow = false;
 std::size_t gMaxBlocks = 4096;
@@ -128,8 +204,95 @@ core::BlockPos gFirstPoint{};
 core::BlockPos gSecondPoint{};
 std::vector<Segment> gPreviewSegments;
 
+std::uintptr_t untaggedAddress(const void* pointer) {
+    return reinterpret_cast<std::uintptr_t>(pointer) & 0x00FFFFFFFFFFFFFFULL;
+}
+
 bool validPointer(const void* pointer) {
-    return reinterpret_cast<std::uintptr_t>(pointer) > 0x10000;
+    return untaggedAddress(pointer) > 0x10000;
+}
+
+bool safeRead(const void* source, void* destination, std::size_t size) {
+    if (!validPointer(source) || !destination || size == 0) return false;
+    iovec local{destination, size};
+    iovec remote{reinterpret_cast<void*>(untaggedAddress(source)), size};
+    return process_vm_readv(getpid(), &local, 1, &remote, 1, 0) ==
+           static_cast<ssize_t>(size);
+}
+
+void* blockSourceForPlayer(void* player) {
+    if (!validPointer(player)) return nullptr;
+    void* dimension = nullptr;
+    if (!safeRead(static_cast<std::byte*>(player) + kActorDimensionOffset,
+                  &dimension, sizeof(dimension)) || !validPointer(dimension)) {
+        return nullptr;
+    }
+    void* source = nullptr;
+    if (!safeRead(static_cast<std::byte*>(dimension) + kDimensionBlockSourceOffset,
+                  &source, sizeof(source)) || !validPointer(source)) {
+        return nullptr;
+    }
+    return source;
+}
+
+const void* defaultBlockForType(const void* blockType) {
+    if (!validPointer(blockType)) return nullptr;
+    for (std::size_t offset = 0; offset < 0x400; offset += sizeof(void*)) {
+        const void* candidate = nullptr;
+        const void* candidateType = nullptr;
+        if (!safeRead(static_cast<const std::byte*>(blockType) + offset,
+                      &candidate, sizeof(candidate)) || !validPointer(candidate)) {
+            continue;
+        }
+        if (!safeRead(static_cast<const std::byte*>(candidate) + kBlockBlockTypeOffset,
+                      &candidateType, sizeof(candidateType))) {
+            continue;
+        }
+        if (untaggedAddress(candidateType) == untaggedAddress(blockType)) {
+            return candidate;
+        }
+    }
+    return nullptr;
+}
+
+bool blockSourceSetBlockIsExpected(void* source) {
+    if (!validPointer(source) || !gBlockSourceSetBlock) return false;
+    std::uintptr_t vtable = 0;
+    std::uintptr_t slot = 0;
+    if (!safeRead(source, &vtable, sizeof(vtable)) || vtable == 0 ||
+        !safeRead(reinterpret_cast<const void*>(
+                      (vtable & 0x00FFFFFFFFFFFFFFULL) + kBlockSourceSetBlockVtableOffset),
+                  &slot, sizeof(slot))) {
+        return false;
+    }
+    const auto setBlockAddress =
+        reinterpret_cast<std::uintptr_t>(gBlockSourceSetBlock) & 0x00FFFFFFFFFFFFFFULL;
+    return (slot & 0x00FFFFFFFFFFFFFFULL) == setBlockAddress;
+}
+
+void logBuildInfo(const char* message, bool warning = false) {
+    if (auto* mod = ll::mod::NativeMod::current()) {
+        if (warning) mod->getLogger().warn("LeviBuild+: {}", message);
+        else mod->getLogger().info("LeviBuild+: {}", message);
+    }
+}
+
+void checkBuildTimeout() {
+    bool expired = false;
+    {
+        std::lock_guard lock(gBuildMutex);
+        if (gBuildJob.queued &&
+            std::chrono::steady_clock::now() - gBuildJob.requestedAt >
+                std::chrono::seconds(8)) {
+            gBuildJob = {};
+            expired = true;
+        }
+    }
+    if (expired) {
+        logBuildInfo(
+            "Build cancelled: no local world-server tick was detected. Bulk building only works in a local Creative world, not on remote servers.",
+            true);
+    }
 }
 
 bool finiteVec(const Vec3& value) {
@@ -260,9 +423,12 @@ void tickDetour(void* player) {
 
     core::BlockPos target{};
     const bool hasTarget = getBlockTarget(player, target);
-    std::lock_guard lock(gStateMutex);
-    gHasCurrentTarget = hasTarget;
-    if (hasTarget) gCurrentTarget = target;
+    {
+        std::lock_guard lock(gStateMutex);
+        gHasCurrentTarget = hasTarget;
+        if (hasTarget) gCurrentTarget = target;
+    }
+    checkBuildTimeout();
 }
 
 class ScopedWhiteShaderColor {
