@@ -13,6 +13,7 @@ struct BuilderMenuCallbacks {
     std::function<void()> markA;
     std::function<void()> markB;
     std::function<void()> clearPreview;
+    std::function<void()> buildShape;
     std::function<void()> openSettings;
 };
 
