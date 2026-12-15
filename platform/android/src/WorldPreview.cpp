@@ -35,6 +35,8 @@ namespace {
 // Resolve signatures dynamically; never use fixed process addresses.
 constexpr std::string_view kNormalTickSignature =
     "? ? ? FC ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? A9 ? ? ? 91 ? ? ? D1 54 D0 3B D5 F3 03 00 AA ? ? ? F9 ? ? ? F8 ? ? ? 39";
+constexpr std::string_view kLevelHitResultSignature =
+    "00 E8 40 F9 C0 03 5F D6 00 E8 40 F9 ? ? ? ? FD 7B BD A9 F6 57 01 A9";
 // Android ARM64 signatures checked against the public BE-Matica 1.26.70.3 SDK.
 // A tail fallback handles RenderLevel when another mod has already patched its prologue.
 constexpr std::string_view kRenderLevelSignature =
@@ -71,10 +73,8 @@ constexpr std::string_view kMinecraftLibrary = "libminecraftpe.so";
 
 // Android world offsets cross-checked against BedrockTools and BE-Matica 1.26.70.3.
 constexpr std::size_t kActorLevelOffset = 0x1F0;
-constexpr std::size_t kLevelHitResultWrapperOffset = 0x1C8;
 constexpr std::size_t kHitResultTypeOffset = 24;
-constexpr std::size_t kHitResultStartPositionOffset = 0;
-constexpr std::size_t kHitResultPositionOffset = 44;
+constexpr std::size_t kHitResultPositionOffset = 0x20; // BlockPos in Bedrock 1.26.70.3
 constexpr std::size_t kLevelRendererPlayerOffset = 0x440;
 constexpr std::size_t kCameraPositionOffset = 0x628;
 constexpr std::size_t kSelectionBoxMaterialOffset = 0x1090;
@@ -130,6 +130,7 @@ struct EdgeHash {
 };
 
 using TickFn = void (*)(void*);
+using LevelHitResultFn = void* (*)(void*);
 using RenderLevelFn = void (*)(void*, void*, void*);
 using TessellatorBeginFn = void (*)(void*, void*, int, int, int);
 using TessellatorColorFn = void (*)(void*, float, float, float, float);
@@ -151,6 +152,7 @@ using BlockSourceSetBlockFn =
     bool (*)(void*, const core::BlockPos*, const void*, int, const void*, const void*);
 
 TickFn gTickOriginal = nullptr;
+LevelHitResultFn gLevelHitResult = nullptr;
 RenderLevelFn gRenderLevelOriginal = nullptr;
 TessellatorBeginFn gTessellatorBegin = nullptr;
 TessellatorColorFn gTessellatorColor = nullptr;
@@ -309,44 +311,21 @@ bool getBlockTarget(void* player, core::BlockPos& out) {
     if (!safeRead(actorBytes + kActorLevelOffset, &level, sizeof(level)) ||
         !validPointer(level)) return false;
 
-    void* hitWrapper = nullptr;
-    if (!safeRead(static_cast<std::byte*>(level) + kLevelHitResultWrapperOffset,
-                  &hitWrapper, sizeof(hitWrapper)) || !validPointer(hitWrapper)) {
-        return false;
-    }
+    if (!gLevelHitResult) return false;
+    void* hitResult = gLevelHitResult(level);
+    if (!validPointer(hitResult)) return false;
 
-    auto* hit = static_cast<std::byte*>(hitWrapper);
     int hitType = -1;
-    Vec3 rayStart{};
-    Vec3 hitPosition{};
-    if (!safeRead(hit + kHitResultTypeOffset, &hitType, sizeof(hitType)) ||
+    core::BlockPos blockPosition{};
+    if (!safeRead(static_cast<std::byte*>(hitResult) + kHitResultTypeOffset,
+                  &hitType, sizeof(hitType)) ||
         hitType != kBlockHitResultType ||
-        !safeRead(hit + kHitResultStartPositionOffset, &rayStart, sizeof(rayStart)) ||
-        !safeRead(hit + kHitResultPositionOffset, &hitPosition, sizeof(hitPosition))) {
+        !safeRead(static_cast<std::byte*>(hitResult) + kHitResultPositionOffset,
+                  &blockPosition, sizeof(blockPosition))) {
         return false;
     }
-    if (!finiteVec(rayStart) || !finiteVec(hitPosition)) return false;
 
-    const float dx = rayStart.x - hitPosition.x;
-    const float dy = rayStart.y - hitPosition.y;
-    const float dz = rayStart.z - hitPosition.z;
-    const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
-    if (!std::isfinite(length) || length < 0.001f || length > 16.0f) return false;
-
-    // Move a tiny amount from the hit face toward the ray origin so floor()
-    // resolves the block being targeted rather than the adjacent block.
-    constexpr float epsilon = 0.002f;
-    const float invLength = 1.0f / length;
-    const float x = hitPosition.x + dx * invLength * epsilon;
-    const float y = hitPosition.y + dy * invLength * epsilon;
-    const float z = hitPosition.z + dz * invLength * epsilon;
-    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return false;
-
-    out = {
-        static_cast<std::int32_t>(std::floor(x)),
-        static_cast<std::int32_t>(std::floor(y)),
-        static_cast<std::int32_t>(std::floor(z))
-    };
+    out = blockPosition;
     return true;
 }
 
@@ -707,7 +686,9 @@ bool installRuntimeHooks() {
     // Mark A/B and, indirectly, Build Shape as well.
     if (!gAvailable.load(std::memory_order_acquire)) {
         const auto normalTick = resolve(kNormalTickSignature);
-        if (normalTick) {
+        const auto levelHitResult = resolve(kLevelHitResultSignature);
+        if (normalTick && levelHitResult) {
+            gLevelHitResult = reinterpret_cast<LevelHitResultFn>(levelHitResult);
             gTickHook.emplace(reinterpret_cast<void*>(normalTick),
                               reinterpret_cast<void*>(&tickDetour),
                               reinterpret_cast<void**>(&gTickOriginal));
@@ -727,7 +708,8 @@ bool installRuntimeHooks() {
             }
         } else if (auto* mod = ll::mod::NativeMod::current()) {
             mod->getLogger().warn(
-                "LeviBuild+: the block-target tick signature was not found; Mark A/B and Build Shape are unavailable on this game binary.");
+                "LeviBuild+: block targeting could not initialize (tick={} Level::getHitResult={}); Mark A/B and Build Shape are unavailable on this game binary.",
+                normalTick != 0, levelHitResult != 0);
         }
     }
 
@@ -883,6 +865,7 @@ void shutdown() {
         gDlopenOriginal = nullptr;
         gServerPlayerTickOriginal = nullptr;
         gTickOriginal = nullptr;
+        gLevelHitResult = nullptr;
         gRenderLevelOriginal = nullptr;
         gTessellatorBegin = nullptr;
         gTessellatorColor = nullptr;
