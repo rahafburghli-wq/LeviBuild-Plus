@@ -41,6 +41,7 @@ find_library(LEVIBUILD_ANDROID_LOG_LIB log REQUIRED)
 
 add_library(levibuild_plus SHARED
     platform/android/src/LeviBuildMod.cpp
+    platform/android/src/BuildMenuUi.cpp
     platform/android/src/WorldPreview.cpp)
 set_target_properties(levibuild_plus PROPERTIES OUTPUT_NAME "levibuild_plus")
 
