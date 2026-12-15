@@ -37,6 +37,8 @@ endif()
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY
     "${CMAKE_BINARY_DIR}/out/${LEVIBUILD_OUTPUT_ABI}")
 
+find_library(LEVIBUILD_ANDROID_LOG_LIB log REQUIRED)
+
 add_library(levibuild_plus SHARED
     platform/android/src/LeviBuildMod.cpp)
 set_target_properties(levibuild_plus PROPERTIES OUTPUT_NAME "levibuild_plus")
@@ -50,7 +52,8 @@ target_link_libraries(levibuild_plus PRIVATE
     nlohmann_json::nlohmann_json
     Boost::pfr
     magic_enum::magic_enum
-    fmt::fmt)
+    fmt::fmt
+    "${LEVIBUILD_ANDROID_LOG_LIB}")
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(levibuild_plus PRIVATE
