@@ -305,24 +305,25 @@ bool getBlockTarget(void* player, core::BlockPos& out) {
 
     auto* actorBytes = static_cast<std::byte*>(player);
     void* level = nullptr;
-    std::memcpy(&level, actorBytes + kActorLevelOffset, sizeof(level));
-    if (!validPointer(level)) return false;
+    if (!safeRead(actorBytes + kActorLevelOffset, &level, sizeof(level)) ||
+        !validPointer(level)) return false;
 
     void* hitWrapper = nullptr;
-    std::memcpy(&hitWrapper,
-                static_cast<std::byte*>(level) + kLevelHitResultWrapperOffset,
-                sizeof(hitWrapper));
-    if (!validPointer(hitWrapper)) return false;
+    if (!safeRead(static_cast<std::byte*>(level) + kLevelHitResultWrapperOffset,
+                  &hitWrapper, sizeof(hitWrapper)) || !validPointer(hitWrapper)) {
+        return false;
+    }
 
     auto* hit = static_cast<std::byte*>(hitWrapper);
     int hitType = -1;
     Vec3 rayStart{};
     Vec3 hitPosition{};
-    std::memcpy(&hitType, hit + kHitResultTypeOffset, sizeof(hitType));
-    if (hitType != kBlockHitResultType) return false;
-
-    std::memcpy(&rayStart, hit + kHitResultStartPositionOffset, sizeof(rayStart));
-    std::memcpy(&hitPosition, hit + kHitResultPositionOffset, sizeof(hitPosition));
+    if (!safeRead(hit + kHitResultTypeOffset, &hitType, sizeof(hitType)) ||
+        hitType != kBlockHitResultType ||
+        !safeRead(hit + kHitResultStartPositionOffset, &rayStart, sizeof(rayStart)) ||
+        !safeRead(hit + kHitResultPositionOffset, &hitPosition, sizeof(hitPosition))) {
+        return false;
+    }
     if (!finiteVec(rayStart) || !finiteVec(hitPosition)) return false;
 
     const float dx = rayStart.x - hitPosition.x;
@@ -567,10 +568,12 @@ public:
     explicit ScopedWhiteShaderColor(void* screenContext) {
         if (!validPointer(screenContext)) return;
         auto* context = static_cast<std::byte*>(screenContext);
-        std::memcpy(&mHolder, context + kScreenContextColorHolderOffset,
-                    sizeof(mHolder));
-        if (!validPointer(mHolder)) return;
-        std::memcpy(mSaved.data(), mHolder, sizeof(mSaved));
+        if (!safeRead(context + kScreenContextColorHolderOffset, &mHolder,
+                      sizeof(mHolder)) || !validPointer(mHolder) ||
+            !safeRead(mHolder, mSaved.data(), sizeof(mSaved))) {
+            mHolder = nullptr;
+            return;
+        }
         const std::array<float, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
         std::memcpy(mHolder, white.data(), sizeof(white));
         mHolder[kShaderColorDirtyOffset] = std::byte{1};
@@ -608,27 +611,24 @@ void renderPreview(void* levelRenderer, void* screenContext) {
 
     auto* rendererBytes = static_cast<std::byte*>(levelRenderer);
     void* playerRenderer = nullptr;
-    std::memcpy(&playerRenderer, rendererBytes + kLevelRendererPlayerOffset,
-                sizeof(playerRenderer));
-    if (!validPointer(playerRenderer)) return;
+    if (!safeRead(rendererBytes + kLevelRendererPlayerOffset,
+                  &playerRenderer, sizeof(playerRenderer)) ||
+        !validPointer(playerRenderer)) return;
 
     const auto* playerRendererBytes = static_cast<const std::byte*>(playerRenderer);
     Vec3 camera{};
-    std::memcpy(&camera, playerRendererBytes + kCameraPositionOffset,
-                sizeof(camera));
-    if (!finiteVec(camera)) return;
+    if (!safeRead(playerRendererBytes + kCameraPositionOffset,
+                  &camera, sizeof(camera)) || !finiteVec(camera)) return;
 
     void* materialInner = static_cast<void*>(
         static_cast<std::byte*>(playerRenderer) + kSelectionBoxMaterialOffset);
     void* materialShared = nullptr;
-    std::memcpy(&materialShared, materialInner, sizeof(materialShared));
-    if (!validPointer(materialShared)) return;
+    if (!safeRead(materialInner, &materialShared, sizeof(materialShared)) ||
+        !validPointer(materialShared)) return;
 
     void* tessellator = nullptr;
-    std::memcpy(&tessellator,
-                static_cast<std::byte*>(screenContext) + kScreenContextTessellatorOffset,
-                sizeof(tessellator));
-    if (!validPointer(tessellator)) return;
+    if (!safeRead(static_cast<std::byte*>(screenContext) + kScreenContextTessellatorOffset,
+                  &tessellator, sizeof(tessellator)) || !validPointer(tessellator)) return;
 
     ScopedWhiteShaderColor shaderColor(screenContext);
     if (!shaderColor.valid()) return;
