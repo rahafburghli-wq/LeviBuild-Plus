@@ -1,7 +1,9 @@
 #include "BuildConfig.hpp"
+#include "BuildMenuUi.hpp"
 #include "WorldPreview.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <mutex>
 #include <optional>
@@ -305,6 +307,32 @@ public:
                 "LeviBuild+: modern Builder menu schema was rejected; using basic settings.");
         }
 
+        levibuild::android::ui::initialize(kModuleId, {
+            [](int index) {
+                instance().handleConfigChanged(
+                    kModuleId, "selectedTool", std::to_string(index));
+            },
+            [](bool hollow) {
+                instance().handleConfigChanged(
+                    kModuleId, "hollow", hollow ? "true" : "false");
+            },
+            [] {
+                onBuilderButtonEvent(
+                    kPointAButtonId, pl::modmenu::ButtonEvent::Click, 1.0f);
+            },
+            [] {
+                onBuilderButtonEvent(
+                    kPointBButtonId, pl::modmenu::ButtonEvent::Click, 1.0f);
+            },
+            [] {
+                onBuilderButtonEvent(
+                    kClearButtonId, pl::modmenu::ButtonEvent::Click, 1.0f);
+            },
+            [] {
+                pl::modmenu::requestOpenMenu();
+            }
+        });
+
         const bool openRegistered =
             pl::modmenu::ButtonBuilder(std::string(kOpenMenuButtonId), "LeviBuild+ Builder")
                 .moduleId(std::string(kModuleId))
@@ -380,6 +408,7 @@ public:
     }
 
     bool disable() {
+        levibuild::android::ui::close();
         pl::modmenu::unregisterButton(kOpenMenuButtonId);
         pl::modmenu::unregisterButton(kPointAButtonId);
         pl::modmenu::unregisterButton(kPointBButtonId);
@@ -391,6 +420,7 @@ public:
     }
 
     bool unload() {
+        levibuild::android::ui::close();
         pl::modmenu::unregisterButton(kOpenMenuButtonId);
         pl::modmenu::unregisterButton(kPointAButtonId);
         pl::modmenu::unregisterButton(kPointBButtonId);
@@ -407,6 +437,8 @@ private:
     ll::mod::NativeMod& mSelf;
     mutable std::mutex mConfigMutex;
     std::optional<pl::config::ConfigFile<BuildConfig>> mConfig;
+    std::atomic_bool mPointASet{false};
+    std::atomic_bool mPointBSet{false};
 
     static void applyPreviewSettings(const BuildConfig& config) {
         levibuild::android::preview::setSettings(
@@ -434,6 +466,13 @@ private:
         }
     }
 
+    void refreshBuilderUi() {
+        levibuild::android::ui::refresh(
+            configSnapshot(),
+            mPointASet.load(std::memory_order_relaxed),
+            mPointBSet.load(std::memory_order_relaxed));
+    }
+
     static void onBuilderButtonEvent(std::string_view buttonId,
                                      pl::modmenu::ButtonEvent event,
                                      float) {
@@ -441,13 +480,19 @@ private:
         auto& self = instance();
 
         if (buttonId == kOpenMenuButtonId) {
-            pl::modmenu::requestOpenMenu();
+            levibuild::android::ui::open(
+                self.configSnapshot(),
+                self.mPointASet.load(std::memory_order_relaxed),
+                self.mPointBSet.load(std::memory_order_relaxed));
             return;
         }
 
         if (buttonId == kClearButtonId) {
             levibuild::android::preview::clearSelection();
+            self.mPointASet.store(false, std::memory_order_relaxed);
+            self.mPointBSet.store(false, std::memory_order_relaxed);
             self.getSelf().getLogger().info("LeviBuild+: preview cleared");
+            self.refreshBuilderUi();
             return;
         }
 
@@ -459,15 +504,20 @@ private:
 
         if (buttonId == kPointAButtonId) {
             if (levibuild::android::preview::markFirstPoint()) {
+                self.mPointASet.store(true, std::memory_order_relaxed);
+                self.mPointBSet.store(false, std::memory_order_relaxed);
                 self.getSelf().getLogger().info("LeviBuild+: point A marked");
+                self.refreshBuilderUi();
             } else {
                 self.getSelf().getLogger().warn(
                     "LeviBuild+: aim at a block before pressing A.");
             }
         } else if (buttonId == kPointBButtonId) {
             if (levibuild::android::preview::markSecondPoint()) {
+                self.mPointBSet.store(true, std::memory_order_relaxed);
                 self.getSelf().getLogger().info(
                     "LeviBuild+: point B marked; wireframe preview updated");
+                self.refreshBuilderUi();
             } else {
                 self.getSelf().getLogger().warn(
                     "LeviBuild+: mark A first, aim at a block, then press B. "
@@ -494,26 +544,37 @@ private:
             return;
         }
 
-        std::lock_guard lock(mConfigMutex);
-        if (!mConfig) return;
+        BuildConfig updated;
+        bool saved = true;
+        {
+            std::lock_guard lock(mConfigMutex);
+            if (!mConfig) return;
 
-        auto& config = mConfig->value();
-        if (key == "selectedTool") {
-            config.selectedTool =
-                toolFromIndex(parseInteger(value, toolToIndex(config.selectedTool)),
-                              config.selectedTool);
-        } else if (key == "hollow") {
-            config.hollow = parseBoolean(value, config.hollow);
-        } else if (key == "previewEnabled") {
-            config.previewEnabled = parseBoolean(value, config.previewEnabled);
-        } else if (key == "maxBlocks") {
-            config.maxBlocks = std::clamp(parseInteger(value, config.maxBlocks), 1, 8192);
-        } else {
-            return;
+            auto& config = mConfig->value();
+            if (key == "selectedTool") {
+                config.selectedTool =
+                    toolFromIndex(parseInteger(value, toolToIndex(config.selectedTool)),
+                                  config.selectedTool);
+            } else if (key == "hollow") {
+                config.hollow = parseBoolean(value, config.hollow);
+            } else if (key == "previewEnabled") {
+                config.previewEnabled = parseBoolean(value, config.previewEnabled);
+            } else if (key == "maxBlocks") {
+                config.maxBlocks = std::clamp(parseInteger(value, config.maxBlocks), 1, 8192);
+            } else {
+                return;
+            }
+
+            updated = config;
+            saved = mConfig->save();
         }
 
-        applyPreviewSettings(config);
-        if (!mConfig->save()) {
+        applyPreviewSettings(updated);
+        levibuild::android::ui::refresh(
+            updated,
+            mPointASet.load(std::memory_order_relaxed),
+            mPointBSet.load(std::memory_order_relaxed));
+        if (!saved) {
             getSelf().getLogger().warn("Could not save LeviBuild+ settings");
         }
     }
