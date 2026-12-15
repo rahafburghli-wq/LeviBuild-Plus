@@ -52,7 +52,7 @@ template <> struct Schema<levibuild::BuildConfig> {
                     std::nullopt, std::nullopt, false};
         if (name == "maxBlocks")
             return {"Maximum Blocks", "Safety limit for one build operation.",
-                    1, 50000, false};
+                    1, 8192, false};
         return {};
     }
 };
