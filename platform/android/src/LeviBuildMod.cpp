@@ -338,6 +338,12 @@ public:
                     kClearButtonId, pl::modmenu::ButtonEvent::Click, 1.0f);
             },
             [] {
+                if (!levibuild::android::preview::requestBuild()) {
+                    instance().getSelf().getLogger().warn(
+                        "LeviBuild+: Build Shape was not queued; check the in-game log for details.");
+                }
+            },
+            [] {
                 pl::modmenu::requestOpenMenu();
             }
         });
