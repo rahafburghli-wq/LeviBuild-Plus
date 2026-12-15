@@ -609,8 +609,6 @@ public:
         if (mHolder) std::memcpy(mHolder, mSaved.data(), sizeof(mSaved));
     }
 
-    [[nodiscard]] bool valid() const noexcept { return mHolder != nullptr; }
-
     ScopedWhiteShaderColor(const ScopedWhiteShaderColor&) = delete;
     ScopedWhiteShaderColor& operator=(const ScopedWhiteShaderColor&) = delete;
 
@@ -654,8 +652,9 @@ void renderPreview(void* levelRenderer, void* screenContext) {
     if (!safeRead(static_cast<std::byte*>(screenContext) + kScreenContextTessellatorOffset,
                   &tessellator, sizeof(tessellator)) || !validPointer(tessellator)) return;
 
+    // Tint adjustment is optional; the outline still renders when this field
+    // is not a valid colour on the current Bedrock build.
     ScopedWhiteShaderColor shaderColor(screenContext);
-    if (!shaderColor.valid()) return;
 
     constexpr float red = 0.22f;
     constexpr float green = 1.0f;
